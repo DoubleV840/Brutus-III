@@ -17,9 +17,13 @@
 #include "city/view.h"
 #include "building/construction.h"
 #include "building/construction_clear.h"
+#include "building/rotation.h"
+#include "map/building.h"
+#include "building/variant.h"
 #include "figure/action.h"
 #include "figure/figure.h"
 #include "figuretype/animal.h"
+#include "window/building/utility.h"
 #include "window/building_info.h"
 #include "window/city.h"
 #include "window/main_menu.h"
@@ -344,27 +348,72 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void)
     return (essais << 16) | fautifs;
 }
 
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_bouton_reparer(void)
+{
+    // Chantier 1 (12/2026) : le bouton « Réparer le bâtiment » de la fiche d'une ruine, cliqué hors simulation,
+    // ne doit pas changer la partie (il envoie une commande ; ici les commandes de l'interface sont jetées).
+    // Retourne (ruines essayées << 16) | clics qui ont changé la partie. Ne change rien si tout va bien.
+    int essais = 0, fautifs = 0;
+    for (unsigned int i = 1; i < building_count() && essais < 4; i++) {
+        building *b = building_get(i);
+        if ((b->state == BUILDING_STATE_RUBBLE || b->type == BUILDING_BURNING_RUIN) &&
+            b->brutus_proprietaire == brutus_ville_active() && building_can_repair(b)) {
+            uint64_t avant = brutus_empreinte_partie();
+            brutus_commandes_interface_ignorer(1);
+            window_building_rubble_reparer(b->grid_offset);
+            brutus_commandes_interface_ignorer(0);
+            essais++;
+            if (brutus_empreinte_partie() != avant) {
+                fautifs++;
+            }
+        }
+    }
+    return (essais << 16) | fautifs;
+}
+
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_reparations(void)
 {
     // Chantier 1 (12/2026) : la réparation d'un bâtiment (commande reparer-confirme) ne doit pas dépendre du type
     // de bâtiment choisi par le joueur local (terrain requis : roche, pré, eau, arbres). Même partie rechargée, même
     // ruine réparée, type local différent : même empreinte. À la fin d'un test seulement (recharge la partie).
     // Retourne (ruines essayées << 16) | (réparations réussies << 8) | réparations qui dépendent du type local.
+    // Dernière variante (BUILDING_REPAIR_LAND) : même outil que la référence, mais rotation locale non nulle
+    // (variante des bâtiments qui en ont : tour, kiosque, colonne, barrage…).
     static const building_type types_locaux[] = {
-        BUILDING_MARBLE_QUARRY, BUILDING_WHEAT_FARM, BUILDING_CLAY_PIT, BUILDING_TIMBER_YARD
+        BUILDING_MARBLE_QUARRY, BUILDING_WHEAT_FARM, BUILDING_CLAY_PIT, BUILDING_TIMBER_YARD, BUILDING_REPAIR_LAND
     };
     static const char *chemin = "/tmp/brutus-test-reparations.svx";
-    if (!brutus_reseau_sauvegarder(chemin)) {
-        return -1;
-    }
+    // Jusqu'à 4 ruines, d'abord celles d'un bâtiment à variantes (la rotation locale y compte)
     int ruines[4];
     int nb = 0;
-    for (unsigned int i = 1; i < building_count() && nb < 4; i++) {
-        building *b = building_get(i);
-        if ((b->state == BUILDING_STATE_RUBBLE || b->type == BUILDING_BURNING_RUIN) &&
-            b->brutus_proprietaire == brutus_ville_active() && building_can_repair(b)) {
-            ruines[nb++] = b->grid_offset;
+    for (int passe = 0; passe < 2; passe++) {
+        for (unsigned int i = 1; i < building_count() && nb < 4; i++) {
+            building *b = building_get(i);
+            if ((b->state == BUILDING_STATE_RUBBLE || b->type == BUILDING_BURNING_RUIN) &&
+                b->brutus_proprietaire == brutus_ville_active() && building_can_repair(b)) {
+                building_type og = b->data.rubble.og_type ? b->data.rubble.og_type : b->type;
+                if ((passe == 0) == (building_variant_has_variants(og) != 0)) {
+                    ruines[nb++] = b->grid_offset;
+                }
+            }
         }
+    }
+    // Pas de ruine d'un bâtiment à variantes en général : une ruine devient celle d'une colonne
+    // décorative (12 variantes), pour que la rotation locale compte. Avant la sauvegarde : vaut pour tout le test.
+    int colonne = 0;
+    if (nb && !building_variant_has_variants(building_get(map_building_rubble_building_id(ruines[0]))->data.rubble.og_type)) {
+        for (int r = 0; r < nb; r++) {
+            building *b = building_get(map_building_rubble_building_id(ruines[r]));
+            if (b->type == BUILDING_BURNING_RUIN || b->size == 1) { // ruine incendiée : og_type et og_size font foi
+                b->data.rubble.og_type = BUILDING_DECORATIVE_COLUMN;
+                b->data.rubble.og_size = 1;
+                colonne = 1 + r;
+                break;
+            }
+        }
+    }
+    if (!brutus_reseau_sauvegarder(chemin)) {
+        return -1;
     }
     int reussies = 0, fautives = 0;
     for (int r = 0; r < nb; r++) {
@@ -375,6 +424,8 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_reparations(void)
             uint64_t avant = brutus_empreinte_partie();
             // Référence : l'outil « réparer » en main, comme en solo quand le joueur confirme la réparation
             building_construction_set_type(v < 0 ? BUILDING_REPAIR_LAND : types_locaux[v], 0);
+            building_rotation_brutus_ecrire(v == (int) (sizeof(types_locaux) / sizeof(types_locaux[0])) - 1 ? 1 : 0,
+                v == (int) (sizeof(types_locaux) / sizeof(types_locaux[0])) - 1 ? 3 : 0, 1);
             brutus_simulation_debut();
             building_construction_brutus_reparer_confirme(x, y, x, y);
             brutus_simulation_fin();
@@ -391,7 +442,7 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_reparations(void)
         }
     }
     brutus_reseau_charger(chemin);
-    return (nb << 16) | (reussies << 8) | fautives;
+    return (colonne << 20) | (nb << 16) | (reussies << 8) | fautives;
 }
 
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_derniere_fiche(void)

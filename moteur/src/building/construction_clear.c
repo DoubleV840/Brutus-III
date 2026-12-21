@@ -3,6 +3,8 @@
 #include "building/building.h"
 #include "building/connectable.h"
 #include "building/construction.h"
+#include "multijoueur/commande.h"
+#include "building/rotation.h"
 #include "building/monument.h"
 #include "building/properties.h"
 #include "city/figures.h"
@@ -538,6 +540,11 @@ void building_construction_brutus_reparer_confirme(int x_start, int y_start, int
     // d'interface du joueur local est remis (sinon une carrière choisie chez l'un fait échouer la réparation).
     building_construction_brutus_sauver();
     building_construction_set_type(BUILDING_REPAIR_LAND, 0);
+    if (brutus_multijoueur_actif()) {
+        // La variante d'un bâtiment réparé (tour, kiosque, colonne…) vient de la rotation locale : celle de chacun
+        // diffère. En multijoueur, rotation par défaut le temps de la réparation (le solo garde la sienne).
+        building_rotation_brutus_ecrire(0, 0, 1);
+    }
     memset(confirm.repairable_buildings, 0, sizeof(confirm.repairable_buildings));
     repair_land_confirmed(0, x_start, y_start, x_end, y_end, 0);
     building_construction_brutus_restaurer();

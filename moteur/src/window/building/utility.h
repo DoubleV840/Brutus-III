@@ -23,6 +23,9 @@ void window_building_draw_palisade_gate(building_info_context *c);
 void window_building_draw_burning_ruin(building_info_context *c);
 void window_building_draw_rubble(building_info_context *c);
 
+/** Bouton « Réparer le bâtiment » de la fiche d'une ruine (exposé pour le test réseau, chantier 1). */
+void window_building_rubble_reparer(int grid_offset);
+
 void window_building_draw_reservoir(building_info_context *c);
 void window_building_draw_aqueduct(building_info_context *c);
 void window_building_draw_fountain(building_info_context *c);
