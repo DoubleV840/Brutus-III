@@ -173,7 +173,12 @@ Le fondateur et un ami ont joué en Versus : l'alerte de désynchronisation reve
 
 **Correctif** : en multijoueur, hors simulation, ces fonctions ne font plus que répondre (`peut_garder_acces()`) ; la simulation (ticks, commandes, chargement) les garde comme avant ; le solo ne change pas. Test : `brutus_reseau_test_fiches_stockage` (accès périmé simulé, fiche ouverte, empreinte inchangée), critère « fiches d'entrepôts et de greniers » du test réseau.
 
-**Règle** : une fonction de calcul appelée par une fenêtre ne doit rien écrire dans l'état de la partie. En multijoueur, une telle écriture n'est permise que dans `brutus_simulation_en_cours()`.
+**Deux autres causes**, trouvées ensuite par la validation longue (225 000 ticks et cinq cartes) :
+
+- **Fantôme d'un bâtiment sur un mouton ou un zèbre** : `figure_animal_try_nudge_at` (appelé par `widget/city/building_ghost.c`) pousse l'animal au repos vers une case libre, chez le seul joueur qui survole. En multijoueur, hors simulation, l'animal ne bouge plus. Test : `brutus_reseau_test_troupeaux`.
+- **Réparation selon le bâtiment choisi dans le menu** : la commande `reparer-confirme` posait le bâtiment réparé en vérifiant le terrain requis (roche, pré, eau, arbres) du type choisi par le joueur local (`building_construction_can_place_on_terrain` lit l'état du menu de construction). Une carrière choisie chez l'un faisait échouer chez lui la réparation d'un chantier de bois. La commande met maintenant l'outil « réparer » en main le temps de la réparation (comme en solo, où on confirme avec cet outil), puis remet l'état d'interface du joueur local. Test : `brutus_reseau_test_reparations` (même partie rechargée, même ruine, quatre types choisis : même empreinte), en fin de test réseau. Trouvé grâce aux états bruts gardés à chaque empreinte (`build-reseau/rapport-…-brut-<joueur>-<tick>.bin`) et aux journaux du bot.
+
+**Règle** : une fonction de calcul appelée par une fenêtre ne doit rien écrire dans l'état de la partie. Et une commande ne doit rien lire de l'état d'interface du joueur local (type choisi, rotation, glisser en cours) : elle le met de côté (`building_construction_brutus_sauver` / `_restaurer`), comme `construire` et maintenant `reparer-confirme`. En multijoueur, une telle écriture n'est permise que dans `brutus_simulation_en_cours()`.
 
 **Alerte** : le texte complet (« Vos parties se sont désynchronisées N fois en 10 minutes et ont été remises d'accord. C'est un défaut du jeu, pas de votre connexion… ») va dans la fenêtre Multijoueur ; l'avertissement dans la ville est court (≤ 50 caractères, la boîte fait 460 pixels) et n'est jamais coupé. Le journal du client part automatiquement au relais (rapport de partie, voir `docs/protocole.md`).
 

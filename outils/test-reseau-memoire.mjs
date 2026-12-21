@@ -1558,6 +1558,14 @@ async function principal() {
       break;
     }
   }
+  // Chantier 1 : réparation d'une ruine selon le type choisi par le joueur local (en dernier : recharge la partie).
+  if (direct.comparees) {
+    direct.reparations = clients().map((c) => {
+      const r = c.M.ccall('brutus_reseau_test_reparations', 'number', [], []);
+      return { ruines: r >>> 16, reussies: (r >>> 8) & 0xff, fautives: r & 0xff };
+    });
+    dire(`  réparations selon le type local : ${JSON.stringify(direct.reparations)}`);
+  }
   return { hote, invite, autres, evenements, faits, attenteVue, tick0, cible, direct, rechargeFaite, rechargeTrois, it, compl, premierInvite };
 }
 
@@ -1715,6 +1723,7 @@ function rapport(r, erreur) {
     'lobby : la partie attend que tous les joueurs soient prêts': !!(lobbyVu.arrivee && lobbyVu.hotePret),
     'zéro divergence réelle': !!r && reelles.length === 0,
     'comparaison finale identique': !!(direct.comparees && direct.identiques),
+    'réparation d\'une ruine : même résultat quel que soit le bâtiment choisi par le joueur': !!(direct.reparations && direct.reparations.every((r) => r.fautives === 0)),
     'fantôme sur les troupeaux : la partie ne change pas': !!(direct.troupeaux && direct.troupeaux.every((t) => t.fautifs === 0)),
     'fiches d\'entrepôts et de greniers : la partie ne change pas (accès à la route)': !!(direct.fiches && direct.fiches.some((f) => f.ouvertes > 0) && direct.fiches.every((f) => f.fautives === 0)),
     'tous les événements faits': evenements.every((e) => e.fait),

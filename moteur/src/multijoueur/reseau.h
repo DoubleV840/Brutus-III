@@ -91,6 +91,10 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void);
 /** Tests : fantôme de bâtiment sur chaque mouton ou zèbre au repos, sans changer la partie ; (essais << 16) | fautifs. */
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void);
 
+/** Tests (fin de test seulement, recharge la partie) : réparation indépendante du type choisi par le joueur local ;
+ * (ruines << 16) | (réussies << 8) | fautives. */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_reparations(void);
+
 /** Tests : contenu brut de l'état (numéro de morceau, taille, octets) dans `chemin`. */
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_brut(const char *chemin);
 BRUTUS_RESEAU_EXPORT int brutus_reseau_sauvegarder(const char *chemin);

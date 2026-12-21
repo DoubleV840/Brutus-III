@@ -532,8 +532,15 @@ static void confirm_repair_buildings(int accepted, int checked)
 // Brutus III : exécution de la commande reparer-confirme
 void building_construction_brutus_reparer_confirme(int x_start, int y_start, int x_end, int y_end)
 {
+    // Chantier 1 (12/2026) : la pose du bâtiment réparé vérifie le terrain requis du type choisi dans le menu
+    // (building_construction_can_place_on_terrain) : celui du joueur local, pas celui de l'envoyeur. Comme en
+    // solo, où l'outil « réparer » est en main quand on confirme, on le met le temps de la commande, puis l'état
+    // d'interface du joueur local est remis (sinon une carrière choisie chez l'un fait échouer la réparation).
+    building_construction_brutus_sauver();
+    building_construction_set_type(BUILDING_REPAIR_LAND, 0);
     memset(confirm.repairable_buildings, 0, sizeof(confirm.repairable_buildings));
     repair_land_confirmed(0, x_start, y_start, x_end, y_end, 0);
+    building_construction_brutus_restaurer();
 }
 
 int building_construction_repair_land(int measure_only, int x_start, int y_start, int x_end, int y_end, int *buildings_count)

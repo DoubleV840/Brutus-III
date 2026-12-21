@@ -15,6 +15,8 @@
 #include "multijoueur/simulation.h"
 #include "multijoueur/versus.h"
 #include "city/view.h"
+#include "building/construction.h"
+#include "building/construction_clear.h"
 #include "figure/action.h"
 #include "figure/figure.h"
 #include "figuretype/animal.h"
@@ -340,6 +342,56 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void)
         }
     }
     return (essais << 16) | fautifs;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_reparations(void)
+{
+    // Chantier 1 (12/2026) : la réparation d'un bâtiment (commande reparer-confirme) ne doit pas dépendre du type
+    // de bâtiment choisi par le joueur local (terrain requis : roche, pré, eau, arbres). Même partie rechargée, même
+    // ruine réparée, type local différent : même empreinte. À la fin d'un test seulement (recharge la partie).
+    // Retourne (ruines essayées << 16) | (réparations réussies << 8) | réparations qui dépendent du type local.
+    static const building_type types_locaux[] = {
+        BUILDING_MARBLE_QUARRY, BUILDING_WHEAT_FARM, BUILDING_CLAY_PIT, BUILDING_TIMBER_YARD
+    };
+    static const char *chemin = "/tmp/brutus-test-reparations.svx";
+    if (!brutus_reseau_sauvegarder(chemin)) {
+        return -1;
+    }
+    int ruines[4];
+    int nb = 0;
+    for (unsigned int i = 1; i < building_count() && nb < 4; i++) {
+        building *b = building_get(i);
+        if ((b->state == BUILDING_STATE_RUBBLE || b->type == BUILDING_BURNING_RUIN) &&
+            b->brutus_proprietaire == brutus_ville_active() && building_can_repair(b)) {
+            ruines[nb++] = b->grid_offset;
+        }
+    }
+    int reussies = 0, fautives = 0;
+    for (int r = 0; r < nb; r++) {
+        int x = map_grid_offset_to_x(ruines[r]), y = map_grid_offset_to_y(ruines[r]);
+        uint64_t reference = 0;
+        for (int v = -1; v < (int) (sizeof(types_locaux) / sizeof(types_locaux[0])); v++) {
+            brutus_reseau_charger(chemin);
+            uint64_t avant = brutus_empreinte_partie();
+            // Référence : l'outil « réparer » en main, comme en solo quand le joueur confirme la réparation
+            building_construction_set_type(v < 0 ? BUILDING_REPAIR_LAND : types_locaux[v], 0);
+            brutus_simulation_debut();
+            building_construction_brutus_reparer_confirme(x, y, x, y);
+            brutus_simulation_fin();
+            uint64_t apres = brutus_empreinte_partie();
+            building_construction_set_type(BUILDING_REPAIR_LAND, 0); // efface aussi le terrain requis
+            building_construction_clear_type();
+            if (v < 0) {
+                reference = apres;
+                reussies += apres != avant;
+            } else if (apres != reference) {
+                fautives++;
+                break;
+            }
+        }
+    }
+    brutus_reseau_charger(chemin);
+    return (nb << 16) | (reussies << 8) | fautives;
 }
 
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_derniere_fiche(void)
