@@ -163,6 +163,20 @@ Deux familles de divergence que la resynchronisation aurait cachées (le client 
 
 **Constantes** : TOUR par groupe de 5 ticks (5 divise 50, un jour de jeu), délai d'entrée D = 2 groupes, empreinte tous les 50 groupes (250 ticks, hôte seul), ping 20 s, mort 45 s, attente 10 s, réessai de sauvegarde 5 s, récupération hôte 60 s. Le test rapide les raccourcit ; `--production` les garde (passe d'au moins 20 minutes réelles).
 
+## Divergences du Versus (chantier 1, 21/12/2026) : cause corrigée
+
+Le fondateur et un ami ont joué en Versus : l'alerte de désynchronisation revenait sans cesse, la partie était injouable (la Coop allait presque bien). Le test réseau ne la voyait pas, car ses bots n'utilisent pas l'interface entre deux ticks comme un joueur.
+
+**Garde-fou** : `outils/test-reseau-memoire.sh … --interface`. Entre deux pompes, chez chaque joueur, l'interface scriptée agit sur sa ville (conseillers, fiches de bâtiments, glisser de routes, démolition, survol de la ville par le fantôme de chaque type de bâtiment…) avec les commandes coupées. L'empreinte avant et après doit être la même (`brutus_reseau_interface_test`) ; sinon le rapport donne le morceau, les octets changés et le bâtiment touché (« ÉCRITURE HORS SIMULATION »). Le test vérifie aussi que l'empreinte ne dépend pas de la mémoire libre (`brutus_reseau_test_empreinte_stable`).
+
+**Cause** : `map_has_road_access_warehouse` et `map_has_road_access_granary` (`map/road_access.c`) gardent l'accès à la route trouvé dans le bâtiment (`road_access_x/y`, relu par les charretiers). La fiche d'un entrepôt ou d'un grenier (`window/building_info.c`) et l'avertissement en posant un grenier les appellent aussi : le joueur qui ouvrait la fiche changeait sa partie seul, dès que l'accès gardé n'était plus celui que la fiche trouvait (route posée ou retirée depuis). En Versus on ouvre beaucoup de fiches de sa propre ville ; en Coop, plus rarement. Trouvé sur les cartes Collines et Marais (entrepôt, octets 60-61 de l'enregistrement).
+
+**Correctif** : en multijoueur, hors simulation, ces fonctions ne font plus que répondre (`peut_garder_acces()`) ; la simulation (ticks, commandes, chargement) les garde comme avant ; le solo ne change pas. Test : `brutus_reseau_test_fiches_stockage` (accès périmé simulé, fiche ouverte, empreinte inchangée), critère « fiches d'entrepôts et de greniers » du test réseau.
+
+**Règle** : une fonction de calcul appelée par une fenêtre ne doit rien écrire dans l'état de la partie. En multijoueur, une telle écriture n'est permise que dans `brutus_simulation_en_cours()`.
+
+**Alerte** : le texte complet (« Vos parties se sont désynchronisées N fois en 10 minutes et ont été remises d'accord. C'est un défaut du jeu, pas de votre connexion… ») va dans la fenêtre Multijoueur ; l'avertissement dans la ville est court (≤ 50 caractères, la boîte fait 460 pixels) et n'est jamais coupé. Le journal du client part automatiquement au relais (rapport de partie, voir `docs/protocole.md`).
+
 ## Limites connues
 
 - Navigateur réel : les variantes wasm testées tournent sous Node (même code, mêmes options, mais pas le fichier publié `SINGLE_FILE`). Le test réseau de M6b (deux moteurs wasm, client `web/lockstep.js`, relais en mémoire puis vrai relais en local) n'est pas un test à deux onglets dans un navigateur : voir « Test réseau (M6b) » plus bas.
