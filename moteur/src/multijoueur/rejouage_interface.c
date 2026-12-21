@@ -27,7 +27,7 @@
 #include <string.h>
 
 #define IMAGES_PAR_PHASE 25
-#define NB_PHASES 8
+#define NB_PHASES 9
 #define MAX_DESSINS 40
 
 static struct {
@@ -178,6 +178,9 @@ void brutus_interface_test_image(long image)
                 commencer_glisser(types[cycle % (sizeof(types) / sizeof(types[0]))]);
                 break;
             }
+            case 8:
+                // Chantier 1 : survol de la ville par le fantôme de chaque type (brutus_interface_test_survol)
+                break;
             default:
                 // Conseiller ouvert sur toute la phase, plus un glisser en cours en dessous
                 commencer_glisser(BUILDING_ROAD);
@@ -188,6 +191,9 @@ void brutus_interface_test_image(long image)
     }
     if (image % 3 == 0) {
         prolonger_glisser();
+    }
+    if (etat.phase == 8) {
+        brutus_interface_test_survol(image);
     }
     if (etat.phase == 5) {
         map_tile tuile;
@@ -423,4 +429,49 @@ int brutus_interface_test_batiments(FILE *sortie)
         (unsigned int) tb.pire, tb.pire_type, brutus_commandes_total_appliquees(), brutus_commandes_total_refusees());
     fflush(sortie);
     return tb.lentes == 0;
+}
+
+// ------------------------------------------------------------------ survol de chaque type (chantier 1, 12/2026)
+//
+// Le garde-fou du test réseau (brutus_reseau_interface_test) fait aussi survoler la ville par le fantôme de chaque
+// type du menu de construction, comme un joueur qui choisit un bâtiment : avertissements, coût, aperçu.
+
+void brutus_interface_test_survol(long image)
+{
+    static building_type types[BUILDING_TYPE_MAX];
+    static int nb = -1;
+    if (nb < 0) {
+        nb = 0;
+        int vus[BUILDING_TYPE_MAX] = { 0 };
+        for (int sub = 0; sub < BUILD_MENU_MAX; sub++) {
+            int n = building_menu_count_all_items(sub);
+            for (int item = 0; item < n; item++) {
+                building_type type = building_menu_type(sub, item);
+                if (type > BUILDING_NONE && type < BUILDING_TYPE_MAX && !vus[type] &&
+                    !building_menu_get_submenu_for_type(type)) {
+                    vus[type] = 1;
+                    types[nb++] = type;
+                }
+            }
+        }
+    }
+    if (!nb || !window_is(WINDOW_CITY) || building_construction_in_progress()) {
+        return;
+    }
+    building_type avant = building_construction_type();
+    // 25 types par cycle du script, puis les suivants au cycle d'après : tous finissent par passer
+    long rang = (image / (IMAGES_PAR_PHASE * NB_PHASES)) * IMAGES_PAR_PHASE + image % IMAGES_PAR_PHASE;
+    building_construction_set_type(types[rang % nb], 0);
+    int vx, vy, largeur, hauteur;
+    city_view_get_viewport(&vx, &vy, &largeur, &hauteur);
+    if (largeur > 4 && hauteur > 4) {
+        mouse_set_position(vx + 2 + (int) (suivant() % (uint32_t) (largeur - 4)),
+            vy + 2 + (int) (suivant() % (uint32_t) (hauteur - 4)));
+        window_draw(0);
+    }
+    if (avant != BUILDING_NONE) {
+        building_construction_set_type(avant, 0);
+    } else {
+        building_construction_clear_type();
+    }
 }
