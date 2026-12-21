@@ -236,7 +236,7 @@ Fermeture : tant que le salon existe, une alarme du Durable Object est posée, �
 
 Quand quelque chose se passe mal, la page envoie au relais le journal de son client réseau, pour qu'il soit lu au lieu d'être perdu dans la console du navigateur. Le relais le range dans Cloudflare KV, sans le lire.
 
-**Quand** : automatiquement après des divergences à répétition (3 en 10 minutes) ou une récupération abandonnée, au plus un par minute ; et quand le joueur clique « Signaler un problème » dans la fenêtre Multijoueur (en partie).
+**Quand** : automatiquement après des divergences à répétition (3 en 10 minutes) ou une récupération abandonnée, un par motif et par partie, chez l'hôte comme chez l'invité (l'hôte marque la resynchronisation pour divergence : bit 1 de l'octet de pause de la charge ; l'invité compte ces resynchronisations et joint son détail par morceau) ; et quand le joueur clique « Signaler un problème » dans la fenêtre Multijoueur (en partie).
 
 **Requête** : `POST /rapport`, corps JSON envoyé avec `content-type: text/plain` (pas de demande préalable CORS). Origine contrôlée comme pour les salons (`origineAcceptee`). Objet :
 
@@ -252,7 +252,7 @@ Le client garde le rapport sous 60 000 octets (il retire les lignes les plus anc
 
 **Réponses** : 204 rangé ; 400 JSON ou champ invalide (`rapportValide`) ; 403 origine refusée ; 405 autre méthode que POST ; 413 plus de 65 536 octets ; 429 déjà 5 rapports pour ce salon ; 503 liaison KV `RAPPORTS` absente (relais local ou KV pas encore créé).
 
-**Rangement** : clé `r:<code>:<date ISO>:<8 chiffres hexadécimaux au hasard>`, gardée 30 jours (`RAPPORT_DUREE_S`). Constantes dans `src/protocole.js`. Le joueur voit le résultat : dans l'alerte (« Un rapport a été envoyé automatiquement. » ou « Le rapport n'a pas pu être envoyé. ») et sur le bouton (« Merci, rapport envoyé » ou « Envoi impossible »).
+**Rangement** : clé `r:<code>:<date ISO>:<8 chiffres hexadécimaux au hasard>`, gardée 30 jours (`RAPPORT_DUREE_S`). Constantes dans `src/protocole.js`. Le joueur voit le résultat : dans l'alerte (« Envoi du rapport… », puis « Un rapport a été envoyé automatiquement. » ou « Le rapport n'a pas pu être envoyé. » ; envoi abandonné après 15 s) et sur le bouton (« Merci, rapport envoyé » ou « Envoi impossible »).
 
 ## État et hibernation
 
@@ -309,7 +309,7 @@ Code : `web/lockstep.js` (script classique, sans DOM, inséré dans la page par 
 
 ### Écarts avec le cahier des charges
 
-- **Liste des joueurs attendus** : elle n'est pas dans `multijoueur/entete.c` mais dans un préfixe de la `SAUVEGARDE` ajouté par le client JS : « BR3S », version, époque, nombre de joueurs, leurs numéros, vitesse (u16), pause (u8), puis les octets de la sauvegarde du moteur. Le moteur n'a pas besoin de connaître le réseau ; `entete.c` n'est pas modifié.
+- **Liste des joueurs attendus** : elle n'est pas dans `multijoueur/entete.c` mais dans un préfixe de la `SAUVEGARDE` ajouté par le client JS : « BR3S », version, époque, nombre de joueurs, leurs numéros, vitesse (u16), pause (u8 : bit 0 pause, bit 1 « resynchronisation pour divergence »), puis les octets de la sauvegarde du moteur. Le moteur n'a pas besoin de connaître le réseau ; `entete.c` n'est pas modifié.
 - **Époque** : l'octet 3 de l'en-tête (réservé) porte l'époque de la partie. L'hôte l'incrémente à chaque sauvegarde envoyée (cycle 1 à 255). Les messages d'une autre époque sont ignorés : un `TOUR` tardif d'avant la resynchronisation ne peut pas fausser la partie rechargée.
 - **Vitesse absolue** et non relative : deux joueurs qui changent la vitesse en même temps n'obtiennent pas la somme des deux demandes mais la dernière dans l'ordre (tick, joueur, arrivée), identique chez tous.
 
