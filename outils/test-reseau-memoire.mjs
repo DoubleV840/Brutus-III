@@ -1751,6 +1751,18 @@ function rapport(r, erreur) {
     'vitesses identiques': !!(faits.vitesse && faits.vitesse.identiques),
     'pause vue puis reprise': !!(faits.pause && faits.pause.vue && faits.pause.reprise),
   };
+  // Chantier 1 : la route de Rome n'est contrôlée par le jeu que si la ville a des habitants. Avec 0 habitant au
+  // moment du scénario (selon la croissance des bots), le critère n'est pas vérifiable : montré « non vérifié »,
+  // sans faire échouer le test (aucune divergence et partie continue restent exigées par les autres critères).
+  const nonVerifies = [];
+  if (compl && compl.routeRome && compl.routeRome.population === 0) {
+    for (const nom of Object.keys(criteres)) {
+      if (nom.startsWith('route de Rome')) {
+        nonVerifies.push(nom);
+        delete criteres[nom];
+      }
+    }
+  }
   const ok = Object.values(criteres).every(Boolean);
   L.push('');
   if (INTERFACE) {
@@ -1759,6 +1771,9 @@ function rapport(r, erreur) {
   L.push('Critères');
   for (const [nom, v] of Object.entries(criteres)) {
     L.push(`  [${v ? 'x' : ' '}] ${nom}`);
+  }
+  for (const nom of nonVerifies) {
+    L.push(`  [-] ${nom} : non vérifié (ville sans habitants au moment du scénario)`);
   }
   L.push('');
   L.push(ok ? 'RÉSULTAT : OK (aucune divergence réelle ; la panne injectée a été détectée une fois et réparée).' : 'RÉSULTAT : ÉCHEC');
