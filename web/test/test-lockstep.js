@@ -106,6 +106,96 @@ test('3 divergences de plus dans la minute : pas de nouveau rapport', async () =
   assert.equal(c.appels.length, 1);
 });
 
+test('un seul rapport automatique de divergences par partie, même bien plus tard', async () => {
+  const c = clientRapport(async () => true);
+  diverger(c, 3);
+  await laisser();
+  c.avancer(20 * 60000);
+  diverger(c, 3);
+  await laisser();
+  assert.equal(c.appels.length, 1);
+});
+
+test('récupération abandonnée après un rapport de divergences : rapport envoyé quand même', async () => {
+  const c = clientRapport(async () => true);
+  diverger(c, 3);
+  await laisser();
+  c.lock.testRapportAutomatique('recuperation-abandonnee');
+  await laisser();
+  assert.deepEqual(c.appels.map((a) => a.motif), ['divergences', 'recuperation-abandonnee']);
+});
+
+test('alerte pendant l\'envoi : « envoi du rapport », jamais « envoyé » avant la réponse', () => {
+  const c = clientRapport(() => new Promise(() => {}));
+  diverger(c, 3);
+  assert.equal(c.lock.etat().rapport, 'envoi');
+  assert.match(c.lock.etat().alerte, /Envoi du rapport/);
+  assert.doesNotMatch(c.lock.etat().alerte, /a été envoyé/);
+  assert.ok(c.lock.etat().alerteCourte.length <= AVERTISSEMENT_MAX);
+});
+
+test('sans moyen d\'envoi : l\'alerte dit que le rapport n\'est pas parti', () => {
+  const c = client();
+  c.lock.interne.code = 'K7MPQ2';
+  diverger(c, 3);
+  assert.match(c.lock.etat().alerte, /n'a pas pu être envoyé/);
+});
+
+test('signalement du joueur raté : l\'alerte garde le résultat du rapport automatique', async () => {
+  let n = 0;
+  const c = clientRapport(async () => ++n === 1);
+  diverger(c, 3);
+  await laisser();
+  assert.equal(await c.lock.signalerProbleme(), false);
+  assert.equal(c.lock.etat().rapport, 'envoye');
+  assert.match(c.lock.etat().alerte, /a été envoyé/);
+});
+
+test('invité : resynchronisations pour divergence → alerte et rapport avec son détail', async () => {
+  const c = clientRapport(async () => true);
+  c.lock.interne.joueur = 1;
+  c.lock.interne.details = { 1000: 'morceau 0 champ 1 taille 4 0123456789abcdef\n' };
+  for (let i = 0; i < 3; i++) {
+    c.lock.testDivergenceRecue();
+    c.avancer(1000);
+  }
+  await laisser();
+  assert.match(c.lock.etat().alerte, /désynchronisées 3 fois/);
+  assert.equal(c.appels.length, 1);
+  assert.equal(c.appels[0].joueur, 1);
+  assert.match(c.appels[0].detail, /0\/1=01234567/);
+});
+
+test('charge de resynchronisation : la marque « divergence » voyage, la pause reste lisible', () => {
+  const sauvegarde = new Uint8Array([1, 2, 3]);
+  for (const [pause, divergence] of [[false, false], [true, false], [false, true], [true, true]]) {
+    const info = LS.lireCharge(LS.fabriquerCharge(4, [0, 1], 100, pause, sauvegarde, divergence));
+    assert.equal(info.pause, pause);
+    assert.equal(info.divergence, divergence);
+  }
+});
+
+test('nouvelle partie : l\'alerte et les rapports de la précédente sont oubliés', async () => {
+  const c = clientRapport(async () => true);
+  diverger(c, 3);
+  await laisser();
+  c.lock.testNouvelleSession();
+  assert.equal(c.lock.etat().alerte, '');
+  assert.equal(c.lock.etat().rapport, '');
+  c.lock.interne.code = 'K7MPQ3';
+  diverger(c, 3);
+  await laisser();
+  assert.equal(c.appels.length, 2);
+});
+
+test('journal du rapport : une ligne de détail longue n\'est pas coupée à 600 caractères', async () => {
+  const c = clientRapport(async () => true);
+  const long = 'détail hôte au tick 5 : ' + 'x'.repeat(1500);
+  c.lock.testJournal(long);
+  await c.lock.signalerProbleme();
+  assert.ok(c.appels[0].lignes.some((l) => l.endsWith(long)));
+});
+
 test('envoi qui échoue : etat().rapport = "echec", alerte qui le dit', async () => {
   const c = clientRapport(async () => { throw new Error('réseau'); });
   diverger(c, 3);
