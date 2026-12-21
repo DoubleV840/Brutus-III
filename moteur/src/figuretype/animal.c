@@ -19,6 +19,8 @@
 #include "map/point.h"
 #include "map/random.h"
 #include "map/terrain.h"
+#include "multijoueur/commande.h"
+#include "multijoueur/simulation.h"
 #include "scenario/map.h"
 #include "scenario/property.h"
 
@@ -276,6 +278,11 @@ static int terrain_blocked_for_animals(int grid_offset)
 
 void figure_animal_try_nudge_at(int building_center_tile_grid_offset, int animal_tile_offset, int building_size)
 {
+    // Brutus III (chantier 1, 12/2026) : appelé par le fantôme du bâtiment sous la souris (interface). En
+    // multijoueur, pousser l'animal changerait la partie du seul joueur qui survole : divergence. Il ne bouge pas.
+    if (brutus_multijoueur_actif() && !brutus_simulation_en_cours()) {
+        return;
+    }
     int figure_id = map_figure_at(animal_tile_offset);
     figure *f = figure_get(figure_id);
     if ((f->type == FIGURE_SHEEP || f->type == FIGURE_ZEBRA) 

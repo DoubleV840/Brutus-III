@@ -88,6 +88,9 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_empreinte_stable(void);
 /** Tests : fiches de chaque entrepôt et grenier ouvertes sans changer la partie ; (ouvertes << 16) | fautives. */
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void);
 
+/** Tests : fantôme de bâtiment sur chaque mouton ou zèbre au repos, sans changer la partie ; (essais << 16) | fautifs. */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void);
+
 /** Tests : contenu brut de l'état (numéro de morceau, taille, octets) dans `chemin`. */
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_brut(const char *chemin);
 BRUTUS_RESEAU_EXPORT int brutus_reseau_sauvegarder(const char *chemin);

@@ -15,6 +15,9 @@
 #include "multijoueur/simulation.h"
 #include "multijoueur/versus.h"
 #include "city/view.h"
+#include "figure/action.h"
+#include "figure/figure.h"
+#include "figuretype/animal.h"
 #include "window/building_info.h"
 #include "window/city.h"
 #include "window/main_menu.h"
@@ -315,6 +318,28 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void)
         }
     }
     return (ouvertes << 16) | fautives;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void)
+{
+    // Chantier 1 (12/2026) : le fantôme d'un bâtiment posé sur un mouton ou un zèbre au repos le pousse à côté
+    // (figure_animal_try_nudge_at). Hors simulation, en multijoueur, cela ne doit rien changer à la partie.
+    // Retourne (animaux essayés << 16) | essais qui ont changé la partie.
+    int essais = 0, fautifs = 0;
+    for (unsigned int i = 1; i < figure_count(); i++) {
+        figure *f = figure_get(i);
+        if (f->state != FIGURE_STATE_ALIVE || (f->type != FIGURE_SHEEP && f->type != FIGURE_ZEBRA) ||
+            f->action_state != FIGURE_ACTION_196_HERD_ANIMAL_AT_REST) {
+            continue;
+        }
+        uint64_t avant = brutus_empreinte_partie();
+        figure_animal_try_nudge_at(f->grid_offset, f->grid_offset, 1);
+        essais++;
+        if (brutus_empreinte_partie() != avant) {
+            fautifs++;
+        }
+    }
+    return (essais << 16) | fautifs;
 }
 
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_derniere_fiche(void)

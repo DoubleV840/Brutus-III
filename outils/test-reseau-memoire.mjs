@@ -1524,6 +1524,12 @@ async function principal() {
         return { ouvertes: r >>> 16, fautives: r & 0xffff };
       });
       dire(`  fiches d'entrepôts et de greniers : ${JSON.stringify(direct.fiches)}`);
+      // Chantier 1 : fantôme d'un bâtiment sur les moutons et zèbres au repos (l'animal est poussé à côté)
+      direct.troupeaux = clients().map((c) => {
+        const r = c.M.ccall('brutus_reseau_test_troupeaux', 'number', [], []);
+        return { essais: r >>> 16, fautifs: r & 0xffff };
+      });
+      dire(`  fantôme sur les troupeaux : ${JSON.stringify(direct.troupeaux)}`);
       if (JOUEURS > 2) {
         // Ce que fait la page : le salon (numéros, pseudos) va au moteur ; chacun doit voir tous les autres
         // avec leur pseudo (brutus_menu_nom), connectés, et la ligne d'information de l'hôte.
@@ -1709,6 +1715,7 @@ function rapport(r, erreur) {
     'lobby : la partie attend que tous les joueurs soient prêts': !!(lobbyVu.arrivee && lobbyVu.hotePret),
     'zéro divergence réelle': !!r && reelles.length === 0,
     'comparaison finale identique': !!(direct.comparees && direct.identiques),
+    'fantôme sur les troupeaux : la partie ne change pas': !!(direct.troupeaux && direct.troupeaux.every((t) => t.fautifs === 0)),
     'fiches d\'entrepôts et de greniers : la partie ne change pas (accès à la route)': !!(direct.fiches && direct.fiches.some((f) => f.ouvertes > 0) && direct.fiches.every((f) => f.fautives === 0)),
     'tous les événements faits': evenements.every((e) => e.fait),
     'panne détectée par le test': attendues.length >= 1,
