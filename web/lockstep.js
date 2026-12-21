@@ -734,6 +734,8 @@
         rapport: s.rapport,
         avis: t < s.avisJusqua ? s.avis : "",
         avisCourt: t < s.avisJusqua ? s.avisCourt : "",
+        // Avertissement dans la ville : l'avis du moment (ordre refusé…) avant l'alerte, qui reste dans la fenêtre
+        avisVille: (t < s.avisJusqua && s.avisCourt) || s.alerteCourte,
         chat: s.chat.slice(),
         latences: s.latences,
         info: s.info,
@@ -2198,7 +2200,36 @@
     };
   }
 
+  // Rapport de partie vers le relais (POST texte sur /rapport, 204 = gardé). Abandonné après delaiMs : un envoi
+  // bloqué ne laisse pas le bouton « Signaler un problème » sur « Envoi... ». Pas de keepalive : deux rapports
+  // de 60 ko dépasseraient le budget du navigateur (64 ko), et la page reste ouverte pendant l'envoi.
+  function envoyerRapportHttp(base, rapport, options) {
+    var opts = options || {};
+    var f = opts.fetch || (typeof fetch !== "undefined" ? fetch : null);
+    if (!f) {
+      return Promise.resolve(false);
+    }
+    var abandon = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var minuterie = setTimeout(function () {
+      if (abandon) {
+        abandon.abort();
+      }
+    }, opts.delaiMs || 15000);
+    var url = String(base).replace(/^ws/, "http") + "/rapport";
+    return Promise.resolve().then(function () {
+      return f(url, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(rapport),
+        signal: abandon ? abandon.signal : undefined });
+    }).then(function (r) {
+      clearTimeout(minuterie);
+      return r.status === 204;
+    }, function () {
+      clearTimeout(minuterie);
+      return false;
+    });
+  }
+
   var API = {
+    envoyerRapportHttp: envoyerRapportHttp,
     creerLockstep: creerLockstep,
     transportWebSocket: transportWebSocket,
     moteurEmscripten: moteurEmscripten,

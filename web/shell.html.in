@@ -607,7 +607,7 @@
         var phase = MULTI_PHASES.indexOf(e.phase);
         var avis = (e.alerte ? e.alerte + ' ' : '') + (e.avis || '');
         // Chantier 1 : texte court pour l'avertissement dans la ville (le texte complet va à la fenêtre Multijoueur)
-        multiAppel('brutus_menu_avis_court', ['string'], [e.alerteCourte || e.avisCourt || '']);
+        multiAppel('brutus_menu_avis_court', ['string'], [e.avisVille || '']);
         multiAppel('brutus_menu_etat', ['number', 'string', 'string', 'string', 'number', 'number'],
           [phase < 0 ? 0 : phase, e.code || '', e.texte || '', avis, e.joueur > 0 ? e.joueur : 0, e.hote ? 1 : 0]);
         multiAppel('brutus_menu_info', ['string'], [e.info || '']);
@@ -703,9 +703,7 @@
           // Chantier 1 : rapport de partie (divergences, récupération abandonnée, « Signaler un problème »)
           version: '@BRUTUS_REVISION@',
           envoyerRapport: function(rapport) {
-            var url = base.replace(/^ws/, 'http') + '/rapport';
-            return fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(rapport), keepalive: true })
-              .then(function(r) { return r.status === 204; }, function() { return false; });
+            return BrutusLockstep.envoyerRapportHttp(base, rapport);
           }
         });
         // Un onglet masqué ralentit les minuteries : la pompe passe aussi par les messages du relais

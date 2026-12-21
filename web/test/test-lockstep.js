@@ -224,3 +224,30 @@ test('signalement sans salon : rien envoyé, faux', async () => {
   assert.equal(await c.lock.signalerProbleme(), false);
   assert.equal(c.appels.length, 0);
 });
+
+test('avertissement dans la ville : l\'avis du moment passe avant l\'alerte de divergence', () => {
+  const c = clientRapport(() => new Promise(() => {}));
+  diverger(c, 3);
+  assert.match(c.lock.etat().avisVille, /^Parties désynchronisées/);
+  c.lock.interne.avisCourt = 'Ordre non abouti : un autre joueur a agi';
+  c.lock.interne.avisJusqua = Infinity;
+  assert.equal(c.lock.etat().avisVille, 'Ordre non abouti : un autre joueur a agi');
+});
+
+test('envoi HTTP du rapport : abandonné après le délai (le bouton ne reste pas sur « Envoi... »)', async () => {
+  let signal = null;
+  const faux = (url, init) => { signal = init.signal; return new Promise((_, refuse) => init.signal.addEventListener('abort', () => refuse(new Error('abandon')))); };
+  const ok = await LS.envoyerRapportHttp('wss://relais.example', { code: 'K7MPQ2' }, { fetch: faux, delaiMs: 20 });
+  assert.equal(ok, false);
+  assert.ok(signal && signal.aborted);
+});
+
+test('envoi HTTP du rapport : POST texte sur /rapport, réussi sur 204', async () => {
+  const appels = [];
+  const faux = async (url, init) => { appels.push({ url, init }); return { status: 204 }; };
+  assert.equal(await LS.envoyerRapportHttp('wss://relais.example', { code: 'K7MPQ2' }, { fetch: faux }), true);
+  assert.equal(appels[0].url, 'https://relais.example/rapport');
+  assert.equal(appels[0].init.method, 'POST');
+  assert.equal(JSON.parse(appels[0].init.body).code, 'K7MPQ2');
+  assert.equal(await LS.envoyerRapportHttp('ws://localhost:8787', {}, { fetch: async () => ({ status: 429 }) }), false);
+});
