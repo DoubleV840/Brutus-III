@@ -15,6 +15,7 @@
 #include "multijoueur/simulation.h"
 #include "multijoueur/versus.h"
 #include "city/view.h"
+#include "window/building_info.h"
 #include "window/city.h"
 #include "window/main_menu.h"
 
@@ -285,6 +286,35 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_empreinte_stable(void)
     }
     uint64_t h2 = brutus_empreinte_partie();
     return h1 == h2;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void)
+{
+    // Chantier 1 (12/2026) : la fiche d'un entrepôt ou d'un grenier recalcule son accès à la route. Ce calcul ne
+    // doit rien changer à la partie, même quand l'accès gardé par la simulation n'est plus celui que la fiche
+    // trouve (accès périmé, simulé ici puis remis). Retourne (fiches ouvertes << 16) | fiches fautives.
+    static const building_type types[] = { BUILDING_WAREHOUSE, BUILDING_GRANARY };
+    int ouvertes = 0, fautives = 0;
+    for (int t = 0; t < 2; t++) {
+        for (building *b = building_first_of_type(types[t]); b; b = b->next_of_type) {
+            if (b->state != BUILDING_STATE_IN_USE) {
+                continue;
+            }
+            unsigned char ax = b->road_access_x, ay = b->road_access_y;
+            b->road_access_x = 0;
+            b->road_access_y = 0;
+            uint64_t avant = brutus_empreinte_partie();
+            window_building_info_show(b->grid_offset);
+            window_city_show();
+            ouvertes++;
+            if (brutus_empreinte_partie() != avant) {
+                fautives++;
+            }
+            b->road_access_x = ax;
+            b->road_access_y = ay;
+        }
+    }
+    return (ouvertes << 16) | fautives;
 }
 
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_derniere_fiche(void)

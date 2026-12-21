@@ -85,6 +85,9 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_interface_test(int image);
 /** Tests : 1 si l'empreinte ne change pas quand la mémoire libre est salie (pas d'octet non initialisé). */
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_empreinte_stable(void);
 
+/** Tests : fiches de chaque entrepôt et grenier ouvertes sans changer la partie ; (ouvertes << 16) | fautives. */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void);
+
 /** Tests : contenu brut de l'état (numéro de morceau, taille, octets) dans `chemin`. */
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_brut(const char *chemin);
 BRUTUS_RESEAU_EXPORT int brutus_reseau_sauvegarder(const char *chemin);

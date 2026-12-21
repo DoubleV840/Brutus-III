@@ -13,6 +13,17 @@
 #include "map/routing_terrain.h"
 #include "map/terrain.h"
 #include "map/tiles.h"
+#include "multijoueur/commande.h"
+#include "multijoueur/simulation.h"
+
+// Brutus III (chantier 1, 12/2026) : les fonctions « a-t-il une route ? » des entrepôts et greniers gardent
+// au passage l'accès trouvé dans le bâtiment (road_access_x/y, relu par les charretiers). L'interface les
+// appelle aussi (fiche du bâtiment, avertissement en posant un grenier) : en multijoueur, hors simulation,
+// elles ne font que répondre, sinon le joueur qui ouvre la fiche change sa partie seul (divergence).
+static int peut_garder_acces(void)
+{
+    return !brutus_multijoueur_actif() || brutus_simulation_en_cours();
+}
 
 static void find_minimum_road_tile(int x, int y, int size, int *min_value, int *min_grid_offset)
 {
@@ -107,8 +118,10 @@ int map_has_road_access_warehouse(int x, int y, map_point *road)
     }
 
     if (has_road) {
-        warehouse->road_access_x = rx;
-        warehouse->road_access_y = ry;
+        if (peut_garder_acces()) {
+            warehouse->road_access_x = rx;
+            warehouse->road_access_y = ry;
+        }
         if (road) {
             map_point_store_result(rx, ry, road);
         }
@@ -195,7 +208,7 @@ int map_has_road_access_granary(int x, int y, map_point *road)
     }
     if (rx >= 0 && ry >= 0) {
         building *b = building_get(map_building_at(map_grid_offset(x, y)));
-        if (b) {
+        if (b && peut_garder_acces()) {
             b->road_access_x = rx;
             b->road_access_y = ry;
         }
