@@ -91,3 +91,25 @@ export function codeValide(code) {
   }
   return true;
 }
+
+// Chantier 1 (12/2026) : rapports de partie. La page envoie, en cas de divergences à répétition, de
+// récupération abandonnée ou à la demande du joueur (« Signaler un problème »), le journal du client réseau.
+// Le relais le range dans KV (liaison RAPPORTS), 30 jours, 5 au plus par salon. Voir docs/protocole.md.
+export const RAPPORT_TAILLE_MAX = 65536;
+export const RAPPORTS_PAR_SALON = 5;
+export const RAPPORT_DUREE_S = 2592000;
+export const MOTIFS_RAPPORT = new Set(["divergences", "recuperation-abandonnee", "signalement"]);
+
+export function rapportValide(objet) {
+  if (!objet || typeof objet !== "object" || Array.isArray(objet)) return { ok: false, erreur: "objet attendu" };
+  if (typeof objet.code !== "string" || !codeValide(objet.code)) return { ok: false, erreur: "code de salon invalide" };
+  if (typeof objet.version !== "string") return { ok: false, erreur: "version attendue" };
+  if (!MOTIFS_RAPPORT.has(objet.motif)) return { ok: false, erreur: "motif inconnu" };
+  if (!Array.isArray(objet.lignes) || objet.lignes.some((l) => typeof l !== "string")) {
+    return { ok: false, erreur: "lignes : tableau de textes attendu" };
+  }
+  if (new TextEncoder().encode(JSON.stringify(objet)).length > RAPPORT_TAILLE_MAX) {
+    return { ok: false, erreur: "rapport trop gros" };
+  }
+  return { ok: true };
+}

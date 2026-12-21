@@ -12,7 +12,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
   ALPHABET_CODE, DEST_AUTRES, DEST_TOUS, ESSAIS_CREATION, FERMETURE, INFO_MAX, LONGUEUR_CODE, MESSAGES, nettoyerPseudo,
   TAILLE_ENTETE, TAILLE_MAX_MESSAGE, TYPE, TYPES_CONNUS, TYPES_POUR_TOUS, VERSION_PROTOCOLE,
-  codeValide, origineAcceptee,
+  RAPPORT_DUREE_S, RAPPORT_TAILLE_MAX, RAPPORTS_PAR_SALON, codeValide, origineAcceptee, rapportValide,
 } from "./protocole.js";
 
 // ---------------------------------------------------------------------------
@@ -25,6 +25,10 @@ export default {
 
     if (url.pathname === "/sante") {
       return new Response("ok\n", { headers: { "content-type": "text/plain" } });
+    }
+
+    if (url.pathname === "/rapport") {
+      return recevoirRapport(requete, env);
     }
 
     const creer = url.pathname === "/creer";
@@ -113,6 +117,52 @@ function joueursMax(env) {
 function delaiFermetureMs(env) {
   const n = Number(env.DELAI_FERMETURE_S);
   return (Number.isFinite(n) && n > 0 ? n : 600) * 1000;
+}
+
+// Chantier 1 (12/2026) : rapport de partie envoyé par la page (journal du client réseau), rangé dans KV.
+// Corps en text/plain (JSON) : pas de demande préalable CORS. Voir docs/protocole.md, « Rapports de partie ».
+async function recevoirRapport(requete, env) {
+  const origine = requete.headers.get("Origin");
+  if (!origineAcceptee(origine)) {
+    return reponseTexte(403, "Origine refusée.");
+  }
+  const cors = origine ? { "access-control-allow-origin": origine } : {};
+  const repondre = (statut, texte) => {
+    const r = texte ? reponseTexte(statut, texte) : new Response(null, { status: statut });
+    for (const [k, v] of Object.entries(cors)) r.headers.set(k, v);
+    return r;
+  };
+  if (requete.method !== "POST") {
+    return repondre(405, "POST attendu.");
+  }
+  if (!env.RAPPORTS) {
+    return repondre(503, "Rapports non configurés sur ce relais.");
+  }
+  if (Number(requete.headers.get("content-length") || 0) > RAPPORT_TAILLE_MAX) {
+    return repondre(413, "Rapport trop gros.");
+  }
+  const texte = await requete.text();
+  if (new TextEncoder().encode(texte).length > RAPPORT_TAILLE_MAX) {
+    return repondre(413, "Rapport trop gros.");
+  }
+  let objet;
+  try {
+    objet = JSON.parse(texte);
+  } catch {
+    return repondre(400, "JSON attendu.");
+  }
+  const valide = rapportValide(objet);
+  if (!valide.ok) {
+    return repondre(400, valide.erreur);
+  }
+  const prefixe = "r:" + objet.code + ":";
+  const deja = await env.RAPPORTS.list({ prefix: prefixe, limit: RAPPORTS_PAR_SALON });
+  if (deja.keys.length >= RAPPORTS_PAR_SALON) {
+    return repondre(429, "Assez de rapports pour ce salon.");
+  }
+  const hasard = [...crypto.getRandomValues(new Uint8Array(4))].map((o) => o.toString(16).padStart(2, "0")).join("");
+  await env.RAPPORTS.put(prefixe + new Date().toISOString() + ":" + hasard, texte, { expirationTtl: RAPPORT_DUREE_S });
+  return repondre(204);
 }
 
 function reponseTexte(statut, texte) {

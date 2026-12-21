@@ -16,7 +16,8 @@ process.env.WRANGLER_SEND_METRICS ??= "false";
  */
 export async function demarrerRelais(vars = {}) {
   const { unstable_startWorker } = await import("wrangler");
-  const bindings = {};
+  // Chantier 1 : rapports de partie dans un KV simulé par wrangler (rien n'est envoyé à Cloudflare).
+  const bindings = { RAPPORTS: { type: "kv_namespace", id: "rapports-local" } };
   for (const [nom, valeur] of Object.entries(vars)) {
     bindings[nom] = { type: "plain_text", value: String(valeur) };
   }

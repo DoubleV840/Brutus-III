@@ -129,6 +129,33 @@ after(async () => {
 });
 
 describe("relais Brutus III", () => {
+  // Chantier 1 (12/2026) : rapports de partie, rangés dans KV (liaison RAPPORTS simulée en local).
+  async function envoyerRapport(corps, origine = "https://brutus.ivwi.fr") {
+    const headers = { "content-type": "text/plain" };
+    if (origine) headers.Origin = origine;
+    return fetch(new URL("/rapport", relais.http), { method: "POST", headers, body: typeof corps === "string" ? corps : JSON.stringify(corps) });
+  }
+
+  test("rapport de partie : rangé (204), 6e du même salon refusé (429)", async () => {
+    const r = { code: "RAPP22", version: "test", motif: "divergences", lignes: ["0.0 s divergence"] };
+    for (let i = 0; i < 5; i++) {
+      const rep = await envoyerRapport(r);
+      assert.equal(rep.status, 204, `rapport ${i + 1}`);
+      assert.equal(rep.headers.get("access-control-allow-origin"), "https://brutus.ivwi.fr");
+    }
+    assert.equal((await envoyerRapport(r)).status, 429);
+    assert.equal((await envoyerRapport({ ...r, code: "RAPP33" })).status, 204, "un autre salon a son propre quota");
+  });
+
+  test("rapport de partie : origine inconnue (403), corps invalide (400), trop gros (413), GET (405)", async () => {
+    const r = { code: "RAPP44", version: "test", motif: "signalement", lignes: [] };
+    assert.equal((await envoyerRapport(r, "https://autre.exemple")).status, 403);
+    assert.equal((await envoyerRapport("pas du json")).status, 400);
+    assert.equal((await envoyerRapport({ ...r, motif: "autre" })).status, 400);
+    assert.equal((await envoyerRapport({ ...r, lignes: ["x".repeat(70000)] })).status, 413);
+    assert.equal((await fetch(new URL("/rapport", relais.http))).status, 405);
+  });
+
   test("santé", async () => {
     const r = await fetch(new URL("/sante", relais.http));
     assert.equal(r.status, 200);
