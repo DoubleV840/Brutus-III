@@ -60,6 +60,16 @@ const EMPREINTE_GROUPES = Number(opt('--empreinte-groupes', PROD ? '50' : '10'))
 // M12 : l'hôte crée la partie en Versus (menu Multijoueur : mode Versus, combat activé, durée DUREE_VERSUS mois) ;
 // chaque joueur joue sa ville ; à la fin, fin de partie et récap identiques chez les deux.
 const VERSUS = args.includes('--versus');
+// Chantier 1 (12/2026) : chaque client fait aussi agir l'interface entre deux ticks, comme un humain (fenêtres,
+// fiches, glissers, sur SA ville vue), entourée d'un garde-fou : l'empreinte de la partie ne doit pas changer
+// hors simulation (brutus_reseau_interface_test). Toute écriture fautive est comptée et détaillée par morceau.
+const INTERFACE = args.includes('--interface');
+let ecrituresHorsSimulation = 0;
+// Chantier 1 : empreintes qui changent quand on salit la mémoire libre (octets jamais écrits dans la sauvegarde) :
+// chez deux joueurs, ces octets diffèrent et font croire à une divergence.
+let empreintesInstables = 0;
+let empreintesStabiliteVerifiees = 0;
+const tousLesClients = [];
 // Coop jusqu'à 4 : nombre de joueurs du salon (2 par défaut ; le Versus reste à 2). À 3 ou 4, l'hôte crée le salon
 // comme le menu Multijoueur (mode Coop, « Places »), le 3e joueur (et le 4e) arrive pendant la partie, et le scénario
 // ajoute ses coupures, une resynchronisation qu'il demande, des coupures simultanées et le rechargement de sa page.
@@ -620,6 +630,7 @@ class Client {
     this.injectees = 0;
     this.phases = {};
     this.types = {};
+    tousLesClients.push(this);
   }
 
   async demarrer(extraLock) {
@@ -648,6 +659,18 @@ class Client {
         return h;
       };
       clientsBruts[this.joueurAttendu] = this;
+    }
+    {
+      // Chantier 1 : à chaque empreinte, on vérifie d'abord qu'elle ne dépend pas de la mémoire libre.
+      const empreinte = this.moteur.empreinte;
+      this.moteur.empreinte = () => {
+        empreintesStabiliteVerifiees++;
+        if (!M.ccall('brutus_reseau_test_empreinte_stable', 'number', [], [])) {
+          empreintesInstables++;
+          ecrire(`[${nom}] EMPREINTE INSTABLE (mémoire non initialisée) au tick ${M.ccall('brutus_reseau_tick', 'number', [], [])}`);
+        }
+        return empreinte();
+      };
     }
     this.lock = LS.creerLockstep(parametresLockstep(nom, {
       moteur: this.moteur,
@@ -716,6 +739,58 @@ class Client {
       }
     }
     this.lock.pomper();
+    if (INTERFACE && s.actif && this.lock.etat().phase === 'jeu') {
+      this.garde();
+    }
+  }
+
+  // Chantier 1 : l'interface agit (ville vue active), puis l'empreinte est comparée à celle d'avant.
+  garde() {
+    this.image = (this.image || 0) + 1;
+    const ok = this.M.ccall('brutus_reseau_interface_test', 'number', ['number'], [this.image]);
+    if (ok) {
+      return;
+    }
+    ecrituresHorsSimulation++;
+    const lire = (f) => { try { return this.M.FS.readFile(f, { encoding: 'utf8' }).split('\n'); } catch (e) { return []; } };
+    const avant = lire('/tmp/brutus-garde-avant.txt');
+    const apres = lire('/tmp/brutus-garde-apres.txt');
+    const diff = apres.filter((l, i) => l !== avant[i]).slice(0, 12);
+    ecrire(`ÉCRITURE HORS SIMULATION [${this.nom}] image ${this.image}, tick ${this.tick()} : ${diff.join(' | ')}`);
+    // Octets changés, morceau par morceau (contenu brut : numéro, taille, octets)
+    const morceaux = (f) => {
+      const m = {};
+      let o;
+      try { o = this.M.FS.readFile(f); } catch (e) { return m; }
+      const dv = new DataView(o.buffer, o.byteOffset, o.byteLength);
+      for (let p = 0; p + 8 <= o.length;) {
+        const i = dv.getInt32(p, true), t = dv.getUint32(p + 4, true);
+        m[i] = o.subarray(p + 8, p + 8 + t);
+        p += 8 + t;
+      }
+      return m;
+    };
+    const a = morceaux('/tmp/brutus-garde-avant.txt.bin');
+    const b = morceaux('/tmp/brutus-garde-apres.txt.bin');
+    for (const i of Object.keys(b)) {
+      const x = a[i] || new Uint8Array(0), y = b[i];
+      const ecarts = [];
+      for (let k = 0; k < Math.max(x.length, y.length) && ecarts.length < 16; k++) {
+        if (x[k] !== y[k]) ecarts.push(`${k}:${x[k]}→${y[k]}`);
+      }
+      if (!ecarts.length) continue;
+      ecrire(`  morceau ${i} (taille ${y.length}) : octets ${ecarts.join(' ')}`);
+      // Tableau d'enregistrements (bâtiments, personnages…) : taille d'un enregistrement en tête (i32)
+      const r = y.length >= 4 ? new DataView(y.buffer, y.byteOffset, 4).getInt32(0, true) : 0;
+      if (r > 0 && (y.length - 4) % r === 0) {
+        const k = Number(ecarts[0].split(':')[0]);
+        const n = Math.floor((k - 4) / r), d = 4 + n * r;
+        const v = new DataView(y.buffer, y.byteOffset + d, r);
+        const fiche = this.M.ccall('brutus_reseau_test_derniere_fiche', 'number', [], []);
+        ecrire(`    enregistrement ${n} (taille ${r}), octet ${(k - 4) % r} : état ${y[d]}, type ${v.getInt16(10, true)}, ` +
+          `case ${v.getInt16(8, true)} ; fiche ouverte : bâtiment ${fiche}`);
+      }
+    }
   }
 
   tick() { return this.moteur.tick(); }
@@ -1655,6 +1730,8 @@ function rapport(r, erreur) {
     'arrivée pendant une resynchronisation : partie reprise, sans divergence': !!(compl && compl.arriveeResync && compl.arriveeResync.retour && compl.arriveeResync.suite && compl.arriveeResync.divergences === 0) || (REEL && !FAUX_WS),
     'deux onglets, même jeton : l\'ancien s\'arrête sans se reconnecter, le nouveau joue': !!(compl && compl.deuxOnglets && compl.deuxOnglets.repris && compl.deuxOnglets.arret && compl.deuxOnglets.remplacements >= 1 && compl.deuxOnglets.enJeu && compl.deuxOnglets.suite && !compl.deuxOnglets.ancienActif && compl.deuxOnglets.reconnexionsAncien === 0 && compl.deuxOnglets.divergences === 0) || (REEL && !FAUX_WS),
     'hôte rechargé': !rechargeFaite || !!rechargeFaite.fini,
+    [`empreinte indépendante de la mémoire libre (${empreintesInstables} instables sur ${empreintesStabiliteVerifiees})`]: empreintesStabiliteVerifiees > 0 && empreintesInstables === 0,
+    ...(INTERFACE ? { [`interface active chez tous : aucune écriture hors simulation (${ecrituresHorsSimulation})`]: ecrituresHorsSimulation === 0 } : {}),
     ...(VERSUS ? criteresVersus(direct) : {}),
     ...(JOUEURS > 2 ? criteresCoop(r) : {}),
     'vitesses identiques': !!(faits.vitesse && faits.vitesse.identiques),
@@ -1662,6 +1739,9 @@ function rapport(r, erreur) {
   };
   const ok = Object.values(criteres).every(Boolean);
   L.push('');
+  if (INTERFACE) {
+    L.push(`Interface active : ${tousLesClients.map((c) => `${c.nom} ${c.image || 0} images`).join(', ')} ; écritures hors simulation : ${ecrituresHorsSimulation}.`);
+  }
   L.push('Critères');
   for (const [nom, v] of Object.entries(criteres)) {
     L.push(`  [${v ? 'x' : ' '}] ${nom}`);

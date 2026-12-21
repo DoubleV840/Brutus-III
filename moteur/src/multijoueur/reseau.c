@@ -1,6 +1,7 @@
 // Brutus III : pont entre le moteur et le client réseau JavaScript (voir reseau.h)
 #include "multijoueur/reseau.h"
 
+#include "building/building.h"
 #include "core/log.h"
 #include "game/file.h"
 #include "game/file_io.h"
@@ -10,12 +11,15 @@
 #include "multijoueur/commande.h"
 #include "multijoueur/empreinte.h"
 #include "multijoueur/menu.h"
+#include "multijoueur/rejouage_interface.h"
 #include "multijoueur/simulation.h"
 #include "multijoueur/versus.h"
 #include "city/view.h"
 #include "window/city.h"
+#include "window/main_menu.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SORTIE_MAX 32768
@@ -69,7 +73,9 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_ville_est_quittee(void)
 // Pour les tests : simule le retour au menu principal pendant une partie à deux.
 BRUTUS_RESEAU_EXPORT void brutus_reseau_test_quitter_ville(void)
 {
-    brutus_reseau_ville_quittee();
+    // Comme le joueur : retour au menu principal (qui signale la ville quittée). Une ville restée à l'écran
+    // après « ville quittée » serait prise pour la mission suivante (fin de mission en multijoueur, 11/2026).
+    window_main_menu_show(0);
 }
 
 BRUTUS_RESEAU_EXPORT uint8_t *brutus_reseau_tampon(void)
@@ -221,19 +227,69 @@ BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_tick(void)
     return brutus_tick_absolu();
 }
 
-BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_empreinte(void)
+static uint64_t empreinte_avec_detail(const char *chemin)
 {
     // M6b : le détail par morceau est écrit à côté (lu par JS, gardé pour diagnostiquer une divergence).
-    FILE *detail = fopen(BRUTUS_RESEAU_DETAIL, "w");
+    FILE *detail = fopen(chemin, "w");
     // M12 : calculée comme dans la simulation (ville 0 active), pas sur la ville vue : en Versus réseau,
     // chaque joueur voit sa ville, et city_data désigne la ville active.
     brutus_simulation_debut();
-    etat.derniere_empreinte = brutus_empreinte_partie_detail(detail);
+    uint64_t h = brutus_empreinte_partie_detail(detail);
     brutus_simulation_fin();
     if (detail) {
         fclose(detail);
     }
+    return h;
+}
+
+BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_empreinte(void)
+{
+    etat.derniere_empreinte = empreinte_avec_detail(BRUTUS_RESEAU_DETAIL);
     return (uint32_t) (etat.derniere_empreinte & 0xffffffffu);
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_interface_test(int image)
+{
+    // Chantier 1 (12/2026) : entre deux ticks, l'interface ne doit rien changer à la partie. En Versus, la
+    // ville active hors simulation est la ville vue (0 chez l'hôte, 1 chez l'invité) : une écriture de
+    // l'interface y ferait diverger les joueurs. Les commandes que l'interface enverrait sont ignorées,
+    // comme dans le rejouage « interface ouverte » (seul le bot joue).
+    uint64_t avant = empreinte_avec_detail(BRUTUS_GARDE_AVANT);
+    brutus_reseau_test_brut(BRUTUS_GARDE_AVANT ".bin"); // octet par octet, lu par le test en cas d'écart
+    brutus_commandes_interface_ignorer(1);
+    brutus_interface_test_image(image);
+    brutus_interface_test_dessiner(image);
+    if (image % 25 == 13) {
+        window_draw(1); // la ville elle-même (ou la fenêtre ouverte), comme à chaque image dans la page
+    }
+    brutus_commandes_interface_ignorer(0);
+    uint64_t apres = empreinte_avec_detail(BRUTUS_GARDE_APRES);
+    if (avant != apres) {
+        brutus_reseau_test_brut(BRUTUS_GARDE_APRES ".bin");
+    }
+    return avant == apres;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_empreinte_stable(void)
+{
+    // Chantier 1 (12/2026) : l'empreinte ne doit dépendre que de la partie, pas de ce qui traîne dans la
+    // mémoire libre. On salit la mémoire libre (gros blocs remplis puis libérés : les sauvegardes les
+    // réutilisent) entre deux calculs ; ils doivent donner la même chose.
+    uint64_t h1 = brutus_empreinte_partie();
+    for (size_t t = 1024; t <= 8u * 1024u * 1024u; t *= 2) {
+        void *p = malloc(t);
+        if (p) {
+            memset(p, 0xA5, t);
+            free(p);
+        }
+    }
+    uint64_t h2 = brutus_empreinte_partie();
+    return h1 == h2;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_derniere_fiche(void)
+{
+    return brutus_interface_test_derniere_fiche();
 }
 
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_brut(const char *chemin)

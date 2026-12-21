@@ -30,7 +30,7 @@
 
 ---
 
-### Tâche 1 : garde-fou « écriture hors simulation » et reproduction
+### Task 1: garde-fou « écriture hors simulation » et reproduction
 
 **Fichiers :**
 - Modifier : `moteur/src/multijoueur/reseau.c`, `moteur/src/multijoueur/reseau.h`
@@ -56,7 +56,7 @@
 - [ ] **Étape 3 :** même commande sans `--versus` (Coop, témoin). Noter le résultat dans le rapport du chantier.
 - [ ] **Étape 4 :** commit « Garde-fou : écriture dans la partie hors simulation (test réseau --interface) ».
 
-### Tâche 2 : corriger chaque cause trouvée
+### Task 2: corriger chaque cause trouvée
 
 **Fichiers :** ceux que le détail désigne (à découvrir). Test : `outils/test-reseau-memoire.sh 20000 --versus --interface`.
 
@@ -71,7 +71,7 @@ Pour **chaque** morceau signalé par la tâche 1 :
 - [ ] **Étape 3 :** relancer le test court jusqu'à 0 écriture et 0 divergence réelle.
 - [ ] **Étape 4 :** un commit par cause, dont le message nomme le morceau et la fenêtre en cause. Ajouter la cause à `docs/determinisme.md`, section « Divergences trouvées ».
 
-### Tâche 3 : validation longue
+### Task 3: validation longue
 
 - [ ] **Étape 1 :** `bash outils/test-reseau-memoire.sh 225000 --versus --interface` → attendu : RÉSULTAT OK, 0 divergence réelle, 0 écriture hors simulation, panne injectée détectée et réparée.
 - [ ] **Étape 2 :** non-régression, chaque commande attendue OK :
@@ -84,7 +84,7 @@ Pour **chaque** morceau signalé par la tâche 1 :
   - `cd web/test && npm test`
 - [ ] **Étape 3 :** commit des résultats dans `docs/determinisme.md` (« Test réseau Versus avec interface, 12/2026 »).
 
-### Tâche 4 : alerte lisible
+### Task 4: alerte lisible
 
 **Fichiers :** `web/lockstep.js:1385-1388`, `moteur/src/multijoueur/menu.c` (affichage), créer `web/test/test-lockstep.js`, modifier `web/test/package.json`.
 
@@ -99,7 +99,7 @@ Pour **chaque** morceau signalé par la tâche 1 :
 - [ ] **Étape 4 :** le test passe. Capture native de la fenêtre Multijoueur (`--capture-salon`) pour vérifier qu'aucun texte n'est coupé.
 - [ ] **Étape 5 :** passer en revue toutes les chaînes `avis`/`alerte`/`texte` du multijoueur (`web/lockstep.js`, `menu.c`). Chacune doit tenir sur une ligne d'avertissement ou passer par la fenêtre. Puis commit.
 
-### Tâche 5 : rapport de partie sur Cloudflare
+### Task 5: rapport de partie sur Cloudflare
 
 **Fichiers :**
 - Modifier : `serveur-multi/src/index.js` (route), `serveur-multi/src/protocole.js` (constantes et validation pures), `serveur-multi/wrangler.jsonc` (liaison KV `RAPPORTS`)
@@ -142,7 +142,7 @@ Pour **chaque** morceau signalé par la tâche 1 :
 
   Puis commit.
 
-### Tâche 6 : point d'étape
+### Task 6: point d'étape
 
 - [ ] **Étape 1 :** mettre à jour `docs/versus.md` (correctifs) et la mémoire du projet.
 - [ ] **Étape 2 :** relecture de toute la branche (superpowers:requesting-code-review).

@@ -40,6 +40,7 @@ static struct {
     unsigned int ouvertures;
     unsigned int glissers;
     unsigned int dessins;
+    int derniere_fiche; // diagnostic (chantier 1) : bâtiment de la dernière fiche ouverte
 } etat = { 12345u };
 
 static uint32_t suivant(void)
@@ -107,6 +108,7 @@ static void ouvrir_fiche_batiment(void)
         building *b = building_get(id);
         if (b->state == BUILDING_STATE_IN_USE && b->grid_offset) {
             window_building_info_show(b->grid_offset);
+            etat.derniere_fiche = id;
             etat.ouvertures++;
             return;
         }
@@ -207,6 +209,11 @@ void brutus_interface_test_dessiner(long image)
         window_draw(1);
         etat.dessins++;
     }
+}
+
+int brutus_interface_test_derniere_fiche(void)
+{
+    return etat.derniere_fiche;
 }
 
 void brutus_interface_test_bilan(unsigned int *ouvertures, unsigned int *glissers)

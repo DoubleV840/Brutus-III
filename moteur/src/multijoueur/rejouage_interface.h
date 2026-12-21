@@ -12,6 +12,9 @@ void brutus_interface_test_image(long image);
 /** Après les ticks de l'image `image` : dessine parfois la fenêtre ouverte. */
 void brutus_interface_test_dessiner(long image);
 
+/** Diagnostic : bâtiment de la dernière fiche ouverte par le script. */
+int brutus_interface_test_derniere_fiche(void);
+
 /** Nombre de fenêtres ouvertes et de glissers commencés. */
 void brutus_interface_test_bilan(unsigned int *ouvertures, unsigned int *glissers);
 
