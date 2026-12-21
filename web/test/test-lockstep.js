@@ -67,3 +67,70 @@ test('deux divergences seulement : pas d\'alerte', () => {
   assert.equal(c.lock.etat().alerte, '');
   assert.equal(c.lock.etat().alerteCourte, '');
 });
+
+// ---------------------------------------------------------------- rapport de partie (chantier 1)
+
+function clientRapport(envoyer) {
+  const appels = [];
+  const c = client({
+    version: 'test-1',
+    envoyerRapport: (objet) => { appels.push(objet); return envoyer(objet); },
+  });
+  c.lock.interne.code = 'K7MPQ2';
+  c.lock.interne.joueur = 0;
+  return { ...c, appels };
+}
+
+const laisser = () => new Promise((r) => setImmediate(r));
+
+test('3 divergences : un seul rapport envoyé, avec le journal', async () => {
+  const c = clientRapport(async () => true);
+  diverger(c, 3);
+  await laisser();
+  assert.equal(c.appels.length, 1);
+  const r = c.appels[0];
+  assert.equal(r.code, 'K7MPQ2');
+  assert.equal(r.version, 'test-1');
+  assert.equal(r.motif, 'divergences');
+  assert.ok(r.lignes.some((l) => /divergence au tick/.test(l)), 'journal attendu dans le rapport');
+  assert.equal(c.lock.etat().rapport, 'envoye');
+  assert.match(c.lock.etat().alerte, /Un rapport a été envoyé automatiquement/);
+});
+
+test('3 divergences de plus dans la minute : pas de nouveau rapport', async () => {
+  const c = clientRapport(async () => true);
+  diverger(c, 3);
+  await laisser();
+  diverger(c, 3);
+  await laisser();
+  assert.equal(c.appels.length, 1);
+});
+
+test('envoi qui échoue : etat().rapport = "echec", alerte qui le dit', async () => {
+  const c = clientRapport(async () => { throw new Error('réseau'); });
+  diverger(c, 3);
+  await laisser();
+  await laisser();
+  assert.equal(c.lock.etat().rapport, 'echec');
+  assert.match(c.lock.etat().alerte, /Le rapport n'a pas pu être envoyé/);
+  assert.match(c.lock.etat().alerteCourte, /rapport non envoyé/);
+});
+
+test('rapport : jamais plus de 64 Kio, même avec un journal très long', async () => {
+  const c = clientRapport(async () => true);
+  for (let i = 0; i < 1000; i++) c.lock.testJournal('ligne ' + i + ' ' + 'x'.repeat(500));
+  await c.lock.signalerProbleme();
+  assert.equal(c.appels.length, 1);
+  assert.equal(c.appels[0].motif, 'signalement');
+  assert.ok(Buffer.byteLength(JSON.stringify(c.appels[0])) <= 65536);
+  assert.ok(c.appels[0].lignes.length <= 400);
+  assert.match(c.appels[0].lignes.at(-2), /ligne 999 /, 'les dernières lignes sont gardées');
+  assert.match(c.appels[0].lignes.at(-1), /problème signalé par le joueur/);
+});
+
+test('signalement sans salon : rien envoyé, faux', async () => {
+  const c = clientRapport(async () => true);
+  c.lock.interne.code = null;
+  assert.equal(await c.lock.signalerProbleme(), false);
+  assert.equal(c.appels.length, 0);
+});

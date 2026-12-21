@@ -37,7 +37,8 @@ typedef enum {
     BRUTUS_MENU_CHAT,      // texte : le message (UTF-8)
     BRUTUS_MENU_EXPULSER,  // paramètre : le joueur
     BRUTUS_MENU_VOIR,      // paramètre : la case (grid offset) d'un signal
-    BRUTUS_MENU_PRET       // lobby : paramètre 1 prêt, 0 plus prêt
+    BRUTUS_MENU_PRET,      // lobby : paramètre 1 prêt, 0 plus prêt
+    BRUTUS_MENU_SIGNALER   // chantier 1 : « Signaler un problème » (rapport de partie)
 } brutus_menu_action_type;
 
 // ---- poussé par la page (JS)
@@ -47,6 +48,9 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_disponible(int oui);
 /**
  * État du client. Les textes sont en UTF-8 (chaîne vide si rien). `hote` : 1 si le joueur local est l'hôte.
  */
+/** Chantier 1 : résultat du bouton « Signaler un problème » : 0 rien, 1 envoi, 2 envoyé, 3 échec. */
+BRUTUS_RESEAU_EXPORT void brutus_menu_signalement(int resultat);
+
 /** Chantier 1 : texte court de l'avis, pour l'avertissement dans la ville (appeler avant brutus_menu_etat). */
 BRUTUS_RESEAU_EXPORT void brutus_menu_avis_court(const char *texte);
 

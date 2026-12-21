@@ -232,6 +232,28 @@ Fermeture : tant que le salon existe, une alarme du Durable Object est posée, �
 
 **Pas de limite de débit en version 1**, et la limite de 64 Kio n'est vérifiée qu'une fois le message reçu. Le relais est en ligne depuis M13 (23/11/2026) sans limitation de débit : suffisant pour les premières parties entre amis. Avant de faire connaître la page plus largement : règle de limitation de débit Cloudflare sur `/creer` et `/rejoindre`, et surveiller la consommation du Worker et des Durable Objects (offre gratuite).
 
+## Rapports de partie (chantier 1, 12/2026)
+
+Quand quelque chose se passe mal, la page envoie au relais le journal de son client réseau, pour qu'il soit lu au lieu d'être perdu dans la console du navigateur. Le relais le range dans Cloudflare KV, sans le lire.
+
+**Quand** : automatiquement après des divergences à répétition (3 en 10 minutes) ou une récupération abandonnée, au plus un par minute ; et quand le joueur clique « Signaler un problème » dans la fenêtre Multijoueur (en partie).
+
+**Requête** : `POST /rapport`, corps JSON envoyé avec `content-type: text/plain` (pas de demande préalable CORS). Origine contrôlée comme pour les salons (`origineAcceptee`). Objet :
+
+| Champ | Contenu |
+|---|---|
+| `code` | code du salon (6 lettres, obligatoire) |
+| `version` | révision de la page (`@BRUTUS_REVISION@`) |
+| `motif` | `"divergences"`, `"recuperation-abandonnee"` ou `"signalement"` |
+| `lignes` | les 400 dernières lignes du journal du client, avec l'heure relative (obligatoire, tableau de textes) |
+| `joueur`, `tick`, `latences`, `stats`, `detail` | numéro du joueur, tick du moteur, latences mesurées, compteurs du client, détail de la dernière divergence |
+
+Le client garde le rapport sous 60 000 octets (il retire les lignes les plus anciennes).
+
+**Réponses** : 204 rangé ; 400 JSON ou champ invalide (`rapportValide`) ; 403 origine refusée ; 405 autre méthode que POST ; 413 plus de 65 536 octets ; 429 déjà 5 rapports pour ce salon ; 503 liaison KV `RAPPORTS` absente (relais local ou KV pas encore créé).
+
+**Rangement** : clé `r:<code>:<date ISO>:<8 chiffres hexadécimaux au hasard>`, gardée 30 jours (`RAPPORT_DUREE_S`). Constantes dans `src/protocole.js`. Le joueur voit le résultat : dans l'alerte (« Un rapport a été envoyé automatiquement. » ou « Le rapport n'a pas pu être envoyé. ») et sur le bouton (« Merci, rapport envoyé » ou « Envoi impossible »).
+
 ## État et hibernation
 
 L'API WebSocket Hibernation est utilisée (`ctx.acceptWebSocket`) : le salon peut être déchargé de la mémoire entre deux messages sans couper les connexions.

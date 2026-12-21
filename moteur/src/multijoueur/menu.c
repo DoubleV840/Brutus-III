@@ -59,7 +59,8 @@ static struct {
     uint8_t code[CODE_MAX * 2];
     uint8_t texte[TEXTE_MAX];
     uint8_t avis[TEXTE_MAX];
-    uint8_t avis_court[TEXTE_MAX]; // chantier 1 : pour l'avertissement dans la ville (boîte de 460 pixels)
+    uint8_t avis_court[TEXTE_MAX];
+    int signalement; // chantier 1 : 0 rien, 1 envoi en cours, 2 envoyé, 3 échec (bouton « Signaler un problème ») // chantier 1 : pour l'avertissement dans la ville (boîte de 460 pixels)
     int joueur_local;
     int hote;
     joueur_salon joueurs[BRUTUS_JOUEURS_MAX];
@@ -157,7 +158,12 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_etat(int phase, const char *code, const ch
     uint8_t ancien_avis[TEXTE_MAX];
     memcpy(ancien_avis, etat.avis, sizeof(ancien_avis));
     etat.phase = phase;
+    uint8_t ancien_code[sizeof(etat.code)];
+    memcpy(ancien_code, etat.code, sizeof(ancien_code));
     copier_utf8(code, etat.code, sizeof(etat.code));
+    if (!string_equals(etat.code, ancien_code)) {
+        etat.signalement = 0; // autre partie : « Signaler un problème » de nouveau
+    }
     copier_utf8(texte, etat.texte, sizeof(etat.texte));
     copier_utf8(avis, etat.avis, sizeof(etat.avis));
     if (!etat.texte[0] && phase == BRUTUS_MENU_JEU) {
@@ -261,6 +267,12 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_joueur_pret(int numero, int pret)
             etat.joueurs[i].pret = pret ? 1 : 0;
         }
     }
+}
+
+BRUTUS_RESEAU_EXPORT void brutus_menu_signalement(int resultat)
+{
+    etat.signalement = resultat;
+    window_invalidate();
 }
 
 BRUTUS_RESEAU_EXPORT void brutus_menu_lobby(int lobby, int moi_pret)
@@ -496,7 +508,8 @@ enum {
     B_DUREE,
     B_PLACES,
     B_PRET,
-    B_CAMPAGNE
+    B_CAMPAGNE,
+    B_SIGNALER
 };
 
 static void clic(const generic_button *b);
@@ -751,6 +764,9 @@ static void preparer_boutons_session(void)
         ajouter_session(X0 + 24, BAS, 168, B_REVENIR, 0);
     } else if (etat.lobby && etat.phase == BRUTUS_MENU_SALON) {
         ajouter_session(X0 + 24, BAS, 168, B_PRET, 0);
+    } else if (etat.phase == BRUTUS_MENU_JEU || etat.phase == BRUTUS_MENU_ATTENTE ||
+        etat.phase == BRUTUS_MENU_RESYNC || etat.phase == BRUTUS_MENU_DECONNECTE) {
+        ajouter_session(X0 + 24, BAS, 168, B_SIGNALER, 0); // chantier 1 : rapport de partie (journal réseau)
     }
     ajouter_session(X0 + 200, BAS, 160, B_QUITTER, 0);
     ajouter_session(X0 + LARGEUR - 176, BAS, 152, B_RETOUR, 0);
@@ -765,6 +781,9 @@ static const char *libelle_session(int p)
         case B_REVENIR: return "Revenir dans la partie";
         case B_PRET: return etat.moi_pret ? "Plus prêt" : "Je suis prêt";
         case B_QUITTER: return "Quitter la partie";
+        case B_SIGNALER:
+            return etat.signalement == 1 ? "Envoi..." : etat.signalement == 2 ? "Merci, rapport envoyé" :
+                etat.signalement == 3 ? "Envoi impossible" : "Signaler un problème";
         default: return etat.depuis_ville ? "Retour au jeu" : "Retour";
     }
 }
@@ -943,6 +962,13 @@ static void clic(const generic_button *b)
             break;
         case B_QUITTER:
             demander(BRUTUS_MENU_QUITTER, 0, 0);
+            break;
+        case B_SIGNALER:
+            // Un rapport par partie suffit ; après un échec, le joueur peut réessayer.
+            if (etat.signalement == 0 || etat.signalement == 3) {
+                etat.signalement = 1;
+                demander(BRUTUS_MENU_SIGNALER, 0, 0);
+            }
             break;
         case B_REVENIR:
             demander(BRUTUS_MENU_REVENIR, 0, 0);

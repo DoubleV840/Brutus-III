@@ -37,6 +37,11 @@
   var MS_PAR_TICK = [702, 502, 352, 242, 162, 112, 82, 57, 37, 22, 16];
   var MS_PAR_TICK_RAPIDE = [702, 16, 8, 5, 3, 2];
 
+  // Chantier 1 (12/2026) : rapport de partie (POST /rapport du relais, voir docs/protocole.md).
+  var RAPPORT_LIGNES = 400;
+  var RAPPORT_OCTETS = 60000; // le relais refuse au-delà de 65536
+  var RAPPORT_INTERVALLE_MS = 60000; // au plus un rapport automatique par minute
+
   var DEFAUTS = {
     groupe: 5, // ticks par TOUR
     delai: 2, // groupes de délai d'entrée (80 à 160 ms de jeu à vitesse normale)
@@ -488,7 +493,17 @@
     var transport = o.transport;
     var horloge = o.horloge || { maintenant: function () { return Date.now(); } };
     var stockage = o.stockage || { lire: function () { return null; }, ecrire: function () {}, effacer: function () {} };
-    var journal = o.journal || function () {};
+    var journalPage = o.journal || function () {};
+    // Chantier 1 (12/2026) : les 400 dernières lignes du journal (avec l'heure) vont au rapport de partie.
+    var lignesJournal = [];
+    var debutJournal = horloge.maintenant();
+    function journal(m) {
+      lignesJournal.push(((horloge.maintenant() - debutJournal) / 1000).toFixed(1) + " s " + String(m).slice(0, 600));
+      if (lignesJournal.length > RAPPORT_LIGNES) {
+        lignesJournal.shift();
+      }
+      journalPage(m);
+    }
     var G = o.groupe;
     var D = o.delai;
 
@@ -570,6 +585,7 @@
       alerteCourte: "", // la même, pour l'avertissement dans la ville
       alerteNombre: 0,
       rapport: "", // rapport de partie : "", "envoye" ou "echec"
+      dernierRapport: null, // heure du dernier rapport automatique
       details: {}, // tick -> détail par morceau de notre empreinte (diagnostic)
       detailDivergence: "", // dernier détail journalisé lors d'une divergence (tests)
       debutRecuperation: 0,
@@ -712,6 +728,7 @@
         epoque: s.epoque,
         alerte: s.alerte,
         alerteCourte: s.alerteCourte,
+        rapport: s.rapport,
         avis: t < s.avisJusqua ? s.avis : "",
         avisCourt: t < s.avisJusqua ? s.avisCourt : "",
         chat: s.chat.slice(),
@@ -728,7 +745,7 @@
         return;
       }
       var e = etat();
-      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.alerteCourte, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets]);
+      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.alerteCourte, e.rapport, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets]);
       if (cle !== s.derniereNotif) {
         s.derniereNotif = cle;
         o.surChangement(e);
@@ -1383,6 +1400,61 @@
         "Parties désynchronisées : rapport envoyé";
     }
 
+    // Rapport de partie : journal, latences, statistiques. Retourne une promesse de booléen (envoyé ou non) ;
+    // un échec ne change rien à la partie, seulement l'alerte (« Le rapport n'a pas pu être envoyé »).
+    function envoyerRapport(motif) {
+      if (!o.envoyerRapport || !s.code) {
+        return Promise.resolve(false);
+      }
+      var objet = {
+        code: s.code,
+        version: String(o.version || ""),
+        motif: motif,
+        joueur: s.joueur,
+        tick: s.actif ? moteur.tick() : 0,
+        latences: s.latences,
+        stats: stats,
+        detail: s.detailDivergence || "",
+        lignes: lignesJournal.slice(),
+      };
+      var octets = function () {
+        return new TextEncoder().encode(JSON.stringify(objet)).length;
+      };
+      while (objet.lignes.length && octets() > RAPPORT_OCTETS) {
+        objet.lignes.splice(0, Math.max(1, Math.ceil(objet.lignes.length / 10)));
+      }
+      var fini = function (ok) {
+        s.rapport = ok ? "envoye" : "echec";
+        majAlerte();
+        notifier();
+        return ok;
+      };
+      try {
+        return Promise.resolve(o.envoyerRapport(objet)).then(function (ok) {
+          return fini(!!ok);
+        }, function () {
+          return fini(false);
+        });
+      } catch (e) {
+        return Promise.resolve(fini(false));
+      }
+    }
+
+    function rapportAutomatique(motif) {
+      var t = horloge.maintenant();
+      if (s.dernierRapport !== null && t - s.dernierRapport < RAPPORT_INTERVALLE_MS) {
+        return;
+      }
+      s.dernierRapport = t;
+      envoyerRapport(motif);
+    }
+
+    // Page : bouton « Signaler un problème ».
+    function signalerProbleme() {
+      journal("problème signalé par le joueur");
+      return envoyerRapport("signalement");
+    }
+
     function signalerDivergence(tick, joueur, theirs, mienne) {
       var t = horloge.maintenant();
       stats.divergences++;
@@ -1406,6 +1478,7 @@
         s.alerteNombre = gardees.length;
         majAlerte();
         journal("ALERTE : " + s.alerte);
+        rapportAutomatique("divergences");
       }
       if (o.surDivergence) {
         o.surDivergence(tick, joueur, theirs, mienne, detail);
@@ -1920,6 +1993,7 @@
     function abandonnerRecuperation() {
       stats.recuperationsAbandonnees++;
       journal("récupération de la partie abandonnée après " + Math.round(o.recuperationMs / 1000) + " s");
+      rapportAutomatique("recuperation-abandonnee"); // avant oublier() : le code du salon y est encore
       arreterJeu();
       s.arret = true;
       fermerConnexion();
@@ -2069,9 +2143,11 @@
       couperConnexion: couperConnexion,
       envoyerChat: envoyerChat,
       signaler: signaler,
+      signalerProbleme: signalerProbleme,
       allerA: allerA,
       // Tests seulement.
       testDivergence: signalerDivergence,
+      testJournal: journal,
       interne: s,
       moteur: moteur,
     };
