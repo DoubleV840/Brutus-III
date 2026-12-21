@@ -3,7 +3,7 @@
   "private": true,
   "description": "Test sans navigateur de la page web (IDBFS, copie du dossier, sauvegardes)",
   "scripts": {
-    "test": "node test-page.js"
+    "test": "node test-page.js && node --test test-lockstep.js"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.0.0"

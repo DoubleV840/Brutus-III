@@ -33,6 +33,7 @@
 #define CHAT_LIGNES 7
 #define CHAT_GARDE 20
 #define TEXTE_MAX 400
+#define AVERTISSEMENT_LARGEUR_MAX 440 // graphics/warning.c : boîte de 460 pixels au plus
 #define CODE_MAX 8
 
 enum { MODE_COOP = 0, MODE_VERSUS = 1 };
@@ -58,6 +59,7 @@ static struct {
     uint8_t code[CODE_MAX * 2];
     uint8_t texte[TEXTE_MAX];
     uint8_t avis[TEXTE_MAX];
+    uint8_t avis_court[TEXTE_MAX]; // chantier 1 : pour l'avertissement dans la ville (boîte de 460 pixels)
     int joueur_local;
     int hote;
     joueur_salon joueurs[BRUTUS_JOUEURS_MAX];
@@ -143,6 +145,11 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_disponible(int oui)
     window_invalidate();
 }
 
+BRUTUS_RESEAU_EXPORT void brutus_menu_avis_court(const char *texte)
+{
+    copier_utf8(texte, etat.avis_court, sizeof(etat.avis_court));
+}
+
 BRUTUS_RESEAU_EXPORT void brutus_menu_etat(int phase, const char *code, const char *texte, const char *avis,
     int joueur_local, int hote)
 {
@@ -158,9 +165,16 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_etat(int phase, const char *code, const ch
             brutus_ville_vue() == 0 ? "Partie Versus en cours : vous jouez la ville bleue." :
             "Partie Versus en cours : vous jouez la ville rouge.", etat.texte, sizeof(etat.texte));
     }
-    // Un avis (menu refusé, divergences à répétition) doit se voir même fenêtre fermée.
+    // Un avis (menu refusé, divergences à répétition) doit se voir même fenêtre fermée. Chantier 1 : jamais coupé
+    // (la boîte d'avertissement fait 460 pixels au plus) : le texte court, sinon un renvoi à la fenêtre.
     if (etat.avis[0] && !string_equals(etat.avis, ancien_avis) && !ouverte() && window_is(WINDOW_CITY)) {
-        city_warning_show_custom(etat.avis, NEW_WARNING_SLOT);
+        static uint8_t renvoi[80];
+        const uint8_t *court = etat.avis_court[0] ? etat.avis_court : etat.avis;
+        if (text_get_width(court, FONT_NORMAL_BLACK) > AVERTISSEMENT_LARGEUR_MAX) {
+            copier_utf8("Multijoueur : voir la fenêtre Multijoueur", renvoi, sizeof(renvoi));
+            court = renvoi;
+        }
+        city_warning_show_custom(court, NEW_WARNING_SLOT);
     }
     // Revenu au menu principal pendant une partie à deux : la fenêtre propose d'y revenir.
     if (phase == BRUTUS_MENU_HORS_VILLE && ancienne != BRUTUS_MENU_HORS_VILLE && window_is(WINDOW_MAIN_MENU)) {

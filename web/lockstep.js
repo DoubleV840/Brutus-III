@@ -567,6 +567,9 @@
       rangVitesse: 0, // compteur croissant : ordre d'envoi des VITESSE d'un même joueur
       divergencesRecentes: [], // dates des divergences réparées (fenêtre glissante)
       alerte: "", // divergences à répétition : la partie continue, mais le joueur est prévenu
+      alerteCourte: "", // la même, pour l'avertissement dans la ville
+      alerteNombre: 0,
+      rapport: "", // rapport de partie : "", "envoye" ou "echec"
       details: {}, // tick -> détail par morceau de notre empreinte (diagnostic)
       detailDivergence: "", // dernier détail journalisé lors d'une divergence (tests)
       debutRecuperation: 0,
@@ -708,7 +711,9 @@
         tick: s.actif ? moteur.tick() : 0,
         epoque: s.epoque,
         alerte: s.alerte,
+        alerteCourte: s.alerteCourte,
         avis: t < s.avisJusqua ? s.avis : "",
+        avisCourt: t < s.avisJusqua ? s.avisCourt : "",
         chat: s.chat.slice(),
         latences: s.latences,
         info: s.info,
@@ -723,7 +728,7 @@
         return;
       }
       var e = etat();
-      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets]);
+      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.alerteCourte, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets]);
       if (cle !== s.derniereNotif) {
         s.derniereNotif = cle;
         o.surChangement(e);
@@ -1250,6 +1255,7 @@
       if (n > 0) {
         stats.conflits += n;
         s.avis = "Un autre joueur a agi au même moment : ton ordre n'a pas abouti.";
+        s.avisCourt = "Ordre non abouti : un autre joueur a agi";
         s.avisJusqua = t + 6000;
       }
     }
@@ -1365,6 +1371,18 @@
     // Une divergence réparée par la resynchronisation n'est pas un succès : la cause est un défaut du
     // moteur. On la compte, on journalise le détail par morceau (le nôtre, celui de l'hôte) et, si elles
     // se répètent, on prévient le joueur à l'écran.
+    function majAlerte() {
+      if (!s.alerteNombre) {
+        return;
+      }
+      var rapport = s.rapport === "echec" ? "Le rapport n'a pas pu être envoyé." : "Un rapport a été envoyé automatiquement.";
+      s.alerte = "Vos parties se sont désynchronisées " + s.alerteNombre + " fois en " +
+        Math.round(o.fenetreDivergencesMs / 60000) + " minutes et ont été remises d'accord. " +
+        "C'est un défaut du jeu, pas de votre connexion. " + rapport;
+      s.alerteCourte = s.rapport === "echec" ? "Parties désynchronisées (rapport non envoyé)" :
+        "Parties désynchronisées : rapport envoyé";
+    }
+
     function signalerDivergence(tick, joueur, theirs, mienne) {
       var t = horloge.maintenant();
       stats.divergences++;
@@ -1383,8 +1401,10 @@
       }
       s.divergencesRecentes = gardees;
       if (gardees.length >= o.divergencesMax) {
-        s.alerte = "Les deux parties divergent à répétition (" + gardees.length + " fois en " + Math.round(o.fenetreDivergencesMs / 60000) + " min). " +
-          "C'est un défaut du jeu : ouvrez la console du navigateur (journal « divergence ») et gardez-la pour le correctif.";
+        // Chantier 1 (12/2026) : un texte pour le joueur (complet dans la fenêtre Multijoueur, court dans la
+        // ville : la boîte d'avertissement ne montre qu'environ 50 caractères).
+        s.alerteNombre = gardees.length;
+        majAlerte();
         journal("ALERTE : " + s.alerte);
       }
       if (o.surDivergence) {
@@ -1956,6 +1976,7 @@
           if (refus > 0) {
             stats.menusRefuses += refus;
             s.avis = "Charger, Recommencer et Quitter la mission sont désactivés pendant une partie multijoueur.";
+            s.avisCourt = "Désactivé pendant une partie multijoueur";
             s.avisJusqua = t + 6000;
           }
         }
@@ -2050,6 +2071,7 @@
       signaler: signaler,
       allerA: allerA,
       // Tests seulement.
+      testDivergence: signalerDivergence,
       interne: s,
       moteur: moteur,
     };

@@ -47,6 +47,9 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_disponible(int oui);
 /**
  * État du client. Les textes sont en UTF-8 (chaîne vide si rien). `hote` : 1 si le joueur local est l'hôte.
  */
+/** Chantier 1 : texte court de l'avis, pour l'avertissement dans la ville (appeler avant brutus_menu_etat). */
+BRUTUS_RESEAU_EXPORT void brutus_menu_avis_court(const char *texte);
+
 BRUTUS_RESEAU_EXPORT void brutus_menu_etat(int phase, const char *code, const char *texte, const char *avis,
     int joueur_local, int hote);
 /** Vide la liste des joueurs du salon. */
