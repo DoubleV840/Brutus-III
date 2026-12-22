@@ -314,3 +314,12 @@ test('rechargement de page : nouveau canal, rien de l\'ancienne page appliqué',
   assert.equal(m.chemins[0][1], 'direct');
   assert.equal(m.chemins[1][0], 'direct');
 });
+
+test('négociation restée en suspens (signal perdu) : relancée, le direct finit par s\'ouvrir', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 150, gigueMs: 10, graine: 25, direct: { latenceMs: 10, gigueMs: 2, offresPerdues: 1 } });
+  r.avancer(40000);
+  const m = r.mesures();
+  assert.equal(m.chemins[0][1], 'direct');
+  assert.equal(m.chemins[1][0], 'direct');
+  assert.equal(m.divergences, 0, resume(m));
+});

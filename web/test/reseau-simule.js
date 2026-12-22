@@ -440,7 +440,12 @@ class LiensDirects {
           bout.id = liens.suivant++;
           liens.bouts.set(bout.id, bout);
           liens.stats.negociations++;
-          liens.plus_tard(1, () => signaler({ offre: bout.id }));
+          const c = liens.config();
+          if (c.offresPerdues > 0) {
+            c.offresPerdues--; // signal perdu en route : la négociation reste en suspens
+          } else {
+            liens.plus_tard(1, () => signaler({ offre: bout.id }));
+          }
         }
         bout.signaler = signaler;
         return {

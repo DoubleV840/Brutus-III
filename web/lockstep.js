@@ -1023,7 +1023,7 @@
     function ouvrirDirect(j, initiateur, n) {
       fermerDirect(j);
       var gen = ++s.genDirect;
-      var d = { canal: null, ouvert: false, n: n, gen: gen };
+      var d = { canal: null, ouvert: false, n: n, gen: gen, debut: horloge.maintenant() };
       s.directs[j] = d;
       var ecouteur = {
         ouvert: function () {
@@ -1107,7 +1107,13 @@
       }
       for (var i = 0; i < s.salon.length; i++) {
         var j = s.salon[i].joueur;
-        if (j <= s.joueur || !s.salon[i].connecte || s.directs[j]) {
+        var d = s.directs[j];
+        // Négociation restée en suspens (signal perdu, page de l'autre rechargée) : abandonnée, on en relance une.
+        if (d && !d.ouvert && t - d.debut >= RENEGOCIATION_MS) {
+          fermerDirect(j);
+          d = null;
+        }
+        if (j <= s.joueur || !s.salon[i].connecte || d) {
           continue;
         }
         if (s.essaisDirect[j] !== undefined && t - s.essaisDirect[j] < RENEGOCIATION_MS) {
