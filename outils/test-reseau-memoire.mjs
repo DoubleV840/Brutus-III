@@ -28,6 +28,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 
+// Chantier 3 : version du jeu donnée à chaque client (comme la page : date du commit, révision, plateforme).
+const VERSION_TEST = { numero: 1797932028, revision: 'test-reseau', plateforme: 'web' };
+const versionsVues = [];
 const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);
 const opt = (nom, defaut) => {
@@ -771,7 +774,10 @@ class Client {
       stockage: this.stockage,
       journal: (l) => ecrire(`[${nom}] ${l}`),
       surEmpreinte: noterEmpreinte,
+      // Chantier 3 : tous les clients ont la même version du jeu (aucun message de version ne doit apparaître)
+      jeu: VERSION_TEST,
       surChangement: (e) => {
+        if (e.version) versionsVues.push(`${nom} : ${e.version}`);
         this.phases[e.phase] = (this.phases[e.phase] || 0) + 1;
         ecrire(`[${nom}] phase « ${e.phase} »${e.texte ? ' : ' + e.texte : ''}`);
       },
@@ -1512,6 +1518,16 @@ async function principal() {
       await attendre(enJeu, 30000);
       await renflouer();
       const t = (c, i) => new DataView(c.M.HEAPU8.buffer, c.pointeurTampon(), 40).getInt32(i * 4, true);
+      // Brutus III (chantier 3) : le jeu ne contrôle la route de Rome que si la ville a des habitants. Scénario
+      // déterministe : avant de murer, l'hôte attend que sa ville soit peuplée (jusqu'à 120 s, argent remis à
+      // chaque essai pour que les bots continuent de construire). Le critère n'est retiré que si elle reste vide.
+      const peuplee = () => hote.M.ccall('brutus_reseau_test_entree', 'number', [], []) === 1 && t(hote, 8) > 0;
+      const debutAttente = Date.now();
+      while (!peuplee() && Date.now() - debutAttente < 120000) {
+        await renflouer();
+        await attendre(() => false, 2000);
+      }
+      const attentePopulation = Math.round((Date.now() - debutAttente) / 1000);
       const valide = hote.M.ccall('brutus_reseau_test_entree', 'number', [], []) === 1;
       const [ex, ey, sx, sy, xmin, ymin, xmax, ymax, population, tresor] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => t(hote, i));
       const R = 3;
@@ -1548,7 +1564,7 @@ async function principal() {
       const t1 = hote.tick();
       const continue_ = await attendre(() => hote.tick() > t1 + 500 && enJeu(), 60000);
       const pauseLocale = clients().some((c) => c.moteur.enPause());
-      res.routeRome = { valide, population, tresor, entree: [ex, ey], sortie: [sx, sy], separables, cotes, avant, apres, vu, memesMessages: apres.every((a) => a === apres[0]),
+      res.routeRome = { valide, population, attentePopulation, tresor, entree: [ex, ey], sortie: [sx, sy], separables, cotes, avant, apres, vu, memesMessages: apres.every((a) => a === apres[0]),
         continue: continue_, pauseLocale, divergences: mismatches.filter((m) => !m.attendue).length - reellesAvant };
       dire(`  route de Rome coupée : ${JSON.stringify(res.routeRome)}`);
     }
@@ -1643,6 +1659,35 @@ async function principal() {
         return { essais: r >>> 16, fautifs: r & 0xffff };
       });
       dire(`  fantôme sur les troupeaux : ${JSON.stringify(direct.troupeaux)}`);
+      // Chantier 3 : toutes les options de jeu (CONFIG_GP_*) viennent de l'en-tête de partie, les mêmes chez tous.
+      // L'énumération de core/config.h donne leurs numéros ; une option d'affichage (CONFIG_UI_SHOW_GRID) reste locale.
+      {
+        const source = readFileSync(fileURLToPath(new URL('../moteur/src/core/config.h', import.meta.url)), 'utf8');
+        const enumeration = source.slice(source.indexOf('typedef enum {'), source.indexOf('} config_key;'));
+        const cles = [...enumeration.matchAll(/^\s*(CONFIG_[A-Z0-9_]+)\s*,/gm)].map((m) => m[1]);
+        const gp = cles.map((nom, i) => [nom, i]).filter(([nom]) => nom.startsWith('CONFIG_GP_'));
+        const locales = gp.filter(([, i]) => hote.M.ccall('brutus_reseau_test_cle_partagee', 'number', ['number'], [i]) !== 1).map(([nom]) => nom);
+        const grille = hote.M.ccall('brutus_reseau_test_cle_partagee', 'number', ['number'], [cles.indexOf('CONFIG_UI_SHOW_GRID')]);
+        direct.options = { gp: gp.length, locales, grillePartagee: grille };
+        dire(`  options de jeu : ${JSON.stringify(direct.options)}`);
+      }
+      // Chantier 3 : les textes les plus longs de la fenêtre Multijoueur ne passent jamais sous les boutons.
+      // Zone 0 : l'avis rouge de la fenêtre de partie (alerte + avis du moment) ; zone 1 : le texte de l'accueil.
+      {
+        const lsAlerte = LS.creerLockstep({ moteur: { tick: () => 0, enPause: () => false }, transport: { ouvrir() { return { envoyer() { return true; }, fermer() {} }; } } });
+        for (let i = 0; i < 3; i++) lsAlerte.testDivergence(1000 + i * 250, 1, 'aaaa', 'bbbb');
+        const alerte = lsAlerte.etat().alerte.replace(' 3 fois', ' 99 fois');
+        const pseudo = 'Abcdefghijklmnopqrst';
+        const menus = 'Charger, Recommencer et Quitter la mission sont désactivés pendant une partie multijoueur.';
+        const conflit = 'Un autre joueur a agi au même moment : ton ordre n\'a pas abouti.';
+        const version = LS.messageVersion(1, { plateforme: 'app' }, pseudo, 'web');
+        const textes = [[0, alerte], [0, alerte + ' ' + menus], [0, version + ' ' + conflit], [0, alerte + ' ' + conflit],
+          [1, version], [1, 'Version du protocole différente : recharge la page.'], [1, 'Aucun salon avec ce code (ou il a été fermé).']];
+        direct.textes = textes.map(([zone, texte]) => ({ zone, longueur: texte.length,
+          bas: hote.M.ccall('brutus_menu_test_bas_texte', 'number', ['string', 'number'], [texte, zone]),
+          max: hote.M.ccall('brutus_menu_test_bas_max', 'number', ['number'], [zone]) }));
+        dire(`  textes de la fenêtre Multijoueur : ${JSON.stringify(direct.textes)}`);
+      }
       if (JOUEURS > 2) {
         // Ce que fait la page : le salon (numéros, pseudos) va au moteur ; chacun doit voir tous les autres
         // avec leur pseudo (brutus_menu_nom), connectés, et la ligne d'information de l'hôte.
@@ -1706,6 +1751,12 @@ async function principal() {
       return { ruines: (r >>> 16) & 0xf, colonne: r >>> 20, reussies: (r >>> 8) & 0xff, fautives: r & 0xff };
     });
     dire(`  réparations selon le type local : ${JSON.stringify(direct.reparations)}`);
+    // Chantier 3 : mouton ou zèbre au repos sur un chantier, en multijoueur : poussé par la commande construire
+    direct.troupeauxConstruction = clients().map((c) => {
+      const r = c.M.ccall('brutus_reseau_test_troupeaux_construction', 'number', [], []);
+      return { animaux: r >>> 16, pousses: (r >>> 8) & 0xff, reussies: r & 0xff };
+    });
+    dire(`  animal au repos sur un chantier : ${JSON.stringify(direct.troupeauxConstruction)}`);
   }
   return { hote, invite, autres, evenements, faits, attenteVue, tick0, cible, direct, rechargeFaite, rechargeTrois, it, compl, premierInvite };
 }
@@ -1869,6 +1920,9 @@ function rapport(r, erreur) {
     'bouton « Réparer » d\'une ruine : la partie ne change pas hors simulation (commande)': !!(direct.boutonReparer && direct.boutonReparer.every((r) => r.fautifs === 0)),
     'réparation d\'une ruine : même résultat quel que soit le bâtiment choisi par le joueur': !!(direct.reparations && direct.reparations.every((r) => r.fautives === 0)),
     'fantôme sur les troupeaux : la partie ne change pas': !!(direct.troupeaux && direct.troupeaux.every((t) => t.fautifs === 0)),
+    'toutes les options de jeu (CONFIG_GP_*) sont celles de la partie': !!(direct.options && direct.options.gp > 40 && direct.options.locales.length === 0 && direct.options.grillePartagee === 0),
+    'animal au repos sur un chantier : poussé par la commande, 2e essai réussi': !!(direct.troupeauxConstruction && direct.troupeauxConstruction.every((t) => t.pousses === t.animaux && t.reussies > 0)),
+    'textes de la fenêtre Multijoueur au-dessus des boutons': !!(direct.textes && direct.textes.every((t) => t.bas > 0 && t.bas <= t.max)),
     'fiches d\'entrepôts et de greniers : la partie ne change pas (accès à la route)': !!(direct.fiches && direct.fiches.every((f) => f.fautives === 0)),
     'tous les événements faits': evenements.every((e) => e.fait),
     'panne détectée par le test': attendues.length >= 1,
@@ -1902,11 +1956,13 @@ function rapport(r, erreur) {
     ...(VERSUS ? criteresVersus(direct) : {}),
     ...(JOUEURS > 2 ? criteresCoop(r) : {}),
     'vitesses identiques': !!(faits.vitesse && faits.vitesse.identiques),
+    'même version du jeu chez tous : aucun message de version': versionsVues.length === 0,
     'pause vue puis reprise': !!(faits.pause && faits.pause.vue && faits.pause.reprise),
   };
   // Chantier 1 : la route de Rome n'est contrôlée par le jeu que si la ville a des habitants. Avec 0 habitant au
   // moment du scénario (selon la croissance des bots), le critère n'est pas vérifiable : montré « non vérifié »,
   // sans faire échouer le test (aucune divergence et partie continue restent exigées par les autres critères).
+  // Chantier 3 : le scénario attend d'abord jusqu'à 120 s que la ville soit peuplée ; ce retrait devient l'exception.
   const nonVerifies = [];
   const retirer = (debut, raison) => {
     for (const nom of Object.keys(criteres)) {
@@ -1917,12 +1973,13 @@ function rapport(r, erreur) {
     }
   };
   if (compl && compl.routeRome && compl.routeRome.population === 0) {
-    retirer('route de Rome', 'ville sans habitants au moment du scénario');
+    retirer('route de Rome', `ville toujours sans habitants après ${compl.routeRome.attentePopulation} s d'attente`);
   }
   // Même chose pour les essais du garde-fou qui n'ont rien trouvé à essayer dans la ville du scénario
   // (aucun entrepôt, aucun animal, aucune ruine) : « non vérifié » plutôt qu'un faux succès ou un faux échec.
   const rien = (liste, champ) => !!(liste && liste.every((r) => !r[champ]));
   if (rien(direct.fiches, 'ouvertes')) retirer('fiches d\'entrepôts', 'aucun entrepôt ni grenier dans la ville');
+  if (rien(direct.troupeauxConstruction, 'animaux')) retirer('animal au repos sur un chantier', 'aucun mouton ni zèbre qui puisse s\'écarter');
   if (rien(direct.troupeaux, 'essais')) retirer('fantôme sur les troupeaux', 'aucun animal près de la ville');
   if (rien(direct.tourisme, 'lieux')) retirer('changement de mois (tourisme)', 'aucun lieu de spectacle en service');
   if (rien(direct.boutonReparer, 'essais')) retirer('bouton « Réparer »', 'aucune ruine réparable');

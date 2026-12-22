@@ -90,6 +90,11 @@ const shown = (p, id) => p.elements[id] && p.elements[id].style.display === 'blo
 const exists = (p, f) => { try { p.FS().stat(f); return true; } catch (e) { return false; } };
 
 (async () => {
+  // Chantier 3 : la page connaît la version du jeu (date du commit, non nulle), comparée dans le lobby multijoueur
+  // (la page publiée est minifiée : guillemets simples ou doubles).
+  const num = /numero:\s*Number\(["'](\d*)["']\)/.exec(html);
+  check(!!num && Number(num[1]) > 1700000000, 'version du jeu dans la page (date du commit : ' + (num && num[1]) + ')');
+
   // 1. Premier chargement : rien en stockage -> on demande le dossier.
   let p = loadPage();
   check(p.errors.length === 0, 'scripts exécutés sans erreur ' + p.errors.map(String).join(' | '));

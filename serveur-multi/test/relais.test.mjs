@@ -137,23 +137,56 @@ describe("relais Brutus III", () => {
   }
 
   test("rapport de partie : rangé (204), 6e du même salon refusé (429)", async () => {
-    const r = { code: "RAPP22", version: "test", motif: "divergences", lignes: ["0.0 s divergence"] };
+    // Chantier 3 : le compte est tenu par le salon, qui doit exister.
+    const a = await salonADeux();
+    const b = await salonADeux();
+    const r = { code: a.code, version: "test", motif: "divergences", lignes: ["0.0 s divergence"] };
     for (let i = 0; i < 5; i++) {
       const rep = await envoyerRapport(r);
       assert.equal(rep.status, 204, `rapport ${i + 1}`);
       assert.equal(rep.headers.get("access-control-allow-origin"), "https://brutus.ivwi.fr");
+      assert.match(rep.headers.get("vary") || "", /Origin/);
     }
     assert.equal((await envoyerRapport(r)).status, 429);
-    assert.equal((await envoyerRapport({ ...r, code: "RAPP33" })).status, 204, "un autre salon a son propre quota");
+    assert.equal((await envoyerRapport({ ...r, code: b.code })).status, 204, "un autre salon a son propre quota");
   });
 
   test("rapport de partie : origine inconnue (403), corps invalide (400), trop gros (413), GET (405)", async () => {
-    const r = { code: "RAPP44", version: "test", motif: "signalement", lignes: [] };
+    const { code } = await salonADeux();
+    const r = { code, version: "test", motif: "signalement", lignes: [] };
     assert.equal((await envoyerRapport(r, "https://autre.exemple")).status, 403);
     assert.equal((await envoyerRapport("pas du json")).status, 400);
     assert.equal((await envoyerRapport({ ...r, motif: "autre" })).status, 400);
     assert.equal((await envoyerRapport({ ...r, lignes: ["x".repeat(70000)] })).status, 413);
-    assert.equal((await fetch(new URL("/rapport", relais.http))).status, 405);
+    assert.equal((await fetch(new URL("/rapport", relais.http), { headers: { Origin: "https://brutus.ivwi.fr" } })).status, 405);
+  });
+
+  // Chantier 3 : protection de /rapport (origine exigée, salon existant, corps lu avec un plafond).
+  test("rapport de partie : sans origine refusé (403)", async () => {
+    const { code } = await salonADeux();
+    assert.equal((await envoyerRapport({ code, version: "test", motif: "signalement", lignes: [] }, null)).status, 403);
+  });
+
+  test("rapport de partie : salon inconnu refusé (404), avec l'en-tête CORS", async () => {
+    const rep = await envoyerRapport({ code: "ZZZZ22", version: "test", motif: "signalement", lignes: [] });
+    assert.equal(rep.status, 404);
+    assert.equal(rep.headers.get("access-control-allow-origin"), "https://brutus.ivwi.fr");
+    assert.match(rep.headers.get("vary") || "", /Origin/);
+  });
+
+  test("rapport de partie : corps en flux sans content-length, trop gros (413)", async () => {
+    const morceau = new TextEncoder().encode("x".repeat(10000));
+    let n = 0;
+    const flux = new ReadableStream({
+      pull(c) {
+        if (n++ < 7) c.enqueue(morceau);
+        else c.close();
+      },
+    });
+    const rep = await fetch(new URL("/rapport", relais.http), {
+      method: "POST", headers: { "content-type": "text/plain", Origin: "https://brutus.ivwi.fr" }, body: flux, duplex: "half",
+    });
+    assert.equal(rep.status, 413);
   });
 
   test("santé", async () => {

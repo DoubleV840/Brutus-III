@@ -1,8 +1,12 @@
 // Brutus III : pont entre le moteur et le client réseau JavaScript (voir reseau.h)
 #include "multijoueur/reseau.h"
+#include "multijoueur/entete.h"
 
 #include "building/building.h"
 #include "core/log.h"
+#include "map/figure.h"
+#include "map/terrain.h"
+#include "map/grid.h"
 #include "game/file.h"
 #include "game/file_io.h"
 #include "game/settings.h"
@@ -328,6 +332,12 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void)
     return (ouvertes << 16) | fautives;
 }
 
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_cle_partagee(int cle)
+{
+    // Chantier 3 (12/2026) : 1 si l'option fait partie de l'en-tête de partie (la même chez tous en multijoueur).
+    return brutus_entete_cle_partagee(cle);
+}
+
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void)
 {
     // Chantier 1 (12/2026) : le fantôme d'un bâtiment posé sur un mouton ou un zèbre au repos le pousse à côté
@@ -348,6 +358,101 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void)
         }
     }
     return (essais << 16) | fautifs;
+}
+
+// Chantier 3 (12/2026) : n-ième case dégagée (sans bâtiment ni personnage, ses 4 voisines aussi), en partant du centre
+// de la carte ; -1 si aucune.
+static int test_case_degagee(int rang)
+{
+    static const int voisins[5] = { 0, -GRID_SIZE, 1, GRID_SIZE, -1 };
+    int cx = GRID_SIZE / 2, cy = GRID_SIZE / 2;
+    for (int rayon = 0; rayon < GRID_SIZE / 2; rayon++) {
+        for (int y = cy - rayon; y <= cy + rayon; y++) {
+            for (int x = cx - rayon; x <= cx + rayon; x++) {
+                if ((y != cy - rayon && y != cy + rayon && x != cx - rayon && x != cx + rayon) ||
+                    !map_grid_is_inside(x - 2, y - 2, 5)) {
+                    continue;
+                }
+                int ok = 1;
+                for (int v = 0; v < 5 && ok; v++) {
+                    int c = map_grid_offset(x, y) + voisins[v];
+                    ok = !map_terrain_is(c, TERRAIN_NOT_CLEAR) && !map_has_figure_at(c);
+                }
+                if (ok && rang-- == 0) {
+                    return map_grid_offset(x, y);
+                }
+            }
+        }
+    }
+    return -1;
+}
+
+// Chantier 3 (12/2026) : construire sur la case d'un mouton ou d'un zèbre au repos, par la commande (comme un clic).
+static void test_construire_puits(int x, int y)
+{
+    brutus_commande c;
+    memset(&c, 0, sizeof(c));
+    c.type = BRUTUS_CMD_CONSTRUIRE;
+    c.joueur = brutus_joueur_local();
+    c.tick = brutus_tick_absolu();
+    c.nb_params = 9;
+    int32_t p[9] = { BUILDING_WELL, x, y, x, y, 0, 0, 0, city_view_orientation() };
+    memcpy(c.p, p, sizeof(p));
+    brutus_commande_ajouter(&c);
+    brutus_commandes_appliquer(c.tick);
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux_construction(void)
+{
+    // Chantier 3 (12/2026) : en solo, le fantôme pousse l'animal au repos hors du chantier pendant le survol ; en
+    // multijoueur il ne le fait plus (chantier 1 : divergence), et la case restait bloquée jusqu'à ce que le troupeau
+    // reparte de lui-même. La commande construire doit pousser l'animal (dans la simulation : même résultat chez
+    // tous) ; le 2e essai réussit. Le critère qui distingue est « poussé par la 1re commande ».
+    // À la fin d'un test seulement (recharge la partie). Scénario déterministe : jusqu'à 2 moutons ou zèbres de la
+    // carte sont mis, chacun à son tour, au repos sur une case dégagée dont les 4 voisines le sont aussi (un troupeau
+    // entouré d'arbres ne bouge pas, en solo non plus), puis on construit un puits sur cette case.
+    // Retourne (animaux essayés << 16) | (poussés par la 1re commande << 8) | puits posés au 2e essai.
+    static const char *chemin = "/tmp/brutus-test-troupeaux.svx";
+    int candidats[2];
+    int nb = 0;
+    for (unsigned int i = 1; i < figure_count() && nb < 2; i++) {
+        figure *f = figure_get(i);
+        if (f->state == FIGURE_STATE_ALIVE && (f->type == FIGURE_SHEEP || f->type == FIGURE_ZEBRA)) {
+            candidats[nb++] = i;
+        }
+    }
+    if (!nb || !brutus_reseau_sauvegarder(chemin)) {
+        return 0;
+    }
+    int pousses = 0, reussies = 0;
+    for (int r = 0; r < nb; r++) {
+        brutus_reseau_charger(chemin);
+        figure *f = figure_get(candidats[r]);
+        int case_animal = test_case_degagee(r);
+        if (case_animal < 0) {
+            break;
+        }
+        int x = map_grid_offset_to_x(case_animal), y = map_grid_offset_to_y(case_animal);
+        brutus_simulation_debut();
+        map_figure_delete(f);
+        f->x = f->destination_x = f->previous_tile_x = x;
+        f->y = f->destination_y = f->previous_tile_y = y;
+        f->grid_offset = case_animal;
+        f->cross_country_x = 15 * x;
+        f->cross_country_y = 15 * y;
+        map_figure_add(f);
+        f->action_state = FIGURE_ACTION_196_HERD_ANIMAL_AT_REST;
+        city_finance_treasury_add(100000);
+        brutus_simulation_fin();
+        test_construire_puits(x, y);
+        pousses += f->action_state == FIGURE_ACTION_197_HERD_ANIMAL_MOVING;
+        brutus_avancer_ticks(40);
+        test_construire_puits(x, y);
+        int id = map_building_at(case_animal);
+        reussies += id && building_get(id)->type == BUILDING_WELL;
+    }
+    brutus_reseau_charger(chemin);
+    return (nb << 16) | (pousses << 8) | reussies;
 }
 
 static int test_mois_lieux;

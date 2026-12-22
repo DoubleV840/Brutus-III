@@ -60,8 +60,8 @@ static struct {
     uint8_t code[CODE_MAX * 2];
     uint8_t texte[TEXTE_MAX];
     uint8_t avis[TEXTE_MAX];
-    uint8_t avis_court[TEXTE_MAX];
-    int signalement; // chantier 1 : 0 rien, 1 envoi en cours, 2 envoyé, 3 échec (bouton « Signaler un problème ») // chantier 1 : pour l'avertissement dans la ville (boîte de 460 pixels)
+    uint8_t avis_court[TEXTE_MAX]; // chantier 1 : pour l'avertissement dans la ville (boîte de 460 pixels)
+    int signalement; // chantier 1 : 0 rien, 1 envoi en cours, 2 envoyé, 3 échec (bouton « Signaler un problème »)
     int joueur_local;
     int hote;
     joueur_salon joueurs[BRUTUS_JOUEURS_MAX];
@@ -682,6 +682,91 @@ static void dessiner_boite(const input_box *b, int active)
     text_draw_ellipsized(b->text, b->x + 16, b->y + 10, b->width_blocks * 16 - 32, b->font, 0);
 }
 
+// Brutus III (chantier 3) : zones de texte de hauteur bornée (le texte ne doit jamais passer sous les boutons).
+// Zone 0 : l'avis rouge de la fenêtre de partie ; zone 1 : le texte de l'accueil (au-dessus de la note du bas).
+#define ZONE_AVIS 0
+#define ZONE_ACCUEIL 1
+
+static int zone_haut(int zone)
+{
+    return zone == ZONE_AVIS ? 376 : 360;
+}
+
+static int zone_bas(int zone)
+{
+    return zone == ZONE_AVIS ? BAS - 2 : 396;
+}
+
+#define ZONE_LARGEUR (LARGEUR - 48)
+#define ZONE_PAS 16 // text_draw_multiline : hauteur de ligne (11 au moins) + 5
+#define ZONE_HAUTEUR_LETTRE 11
+
+static int zone_lignes_max(int zone)
+{
+    return (zone_bas(zone) - ZONE_HAUTEUR_LETTRE - zone_haut(zone)) / ZONE_PAS + 1;
+}
+
+// Met dans `sortie` le texte qui tient dans la zone et rend la police : la normale si elle suffit, sinon la petite
+// (plus de mots par ligne), sinon la petite avec le texte coupé à la fin d'un mot et terminé par « ... ».
+static font_t texte_borne(const uint8_t *texte, int zone, uint8_t *sortie, int taille)
+{
+    int max = zone_lignes_max(zone);
+    string_copy(texte, sortie, taille);
+    if (text_measure_multiline(sortie, ZONE_LARGEUR, FONT_NORMAL_PLAIN, 0) <= max) {
+        return FONT_NORMAL_PLAIN;
+    }
+    if (text_measure_multiline(sortie, ZONE_LARGEUR, FONT_SMALL_PLAIN, 0) <= max) {
+        return FONT_SMALL_PLAIN;
+    }
+    int n = string_length(sortie);
+    while (n > 0) {
+        while (n > 0 && sortie[n - 1] != ' ') {
+            n--; // début du dernier mot
+        }
+        while (n > 0 && sortie[n - 1] == ' ') {
+            n--; // espaces avant lui
+        }
+        if (n == 0 || n + 4 > taille) {
+            break;
+        }
+        sortie[n] = '.';
+        sortie[n + 1] = '.';
+        sortie[n + 2] = '.';
+        sortie[n + 3] = 0;
+        if (text_measure_multiline(sortie, ZONE_LARGEUR, FONT_SMALL_PLAIN, 0) <= max) {
+            break;
+        }
+    }
+    return FONT_SMALL_PLAIN;
+}
+
+static int bas_texte(const uint8_t *texte, int zone)
+{
+    static uint8_t borne[TEXTE_MAX];
+    font_t police = texte_borne(texte, zone, borne, TEXTE_MAX);
+    int lignes = text_measure_multiline(borne, ZONE_LARGEUR, police, 0);
+    return zone_haut(zone) + ZONE_PAS * (lignes - 1) + ZONE_HAUTEUR_LETTRE;
+}
+
+static void dessiner_texte_borne(const uint8_t *texte, int zone, color_t couleur)
+{
+    static uint8_t borne[TEXTE_MAX];
+    font_t police = texte_borne(texte, zone, borne, TEXTE_MAX);
+    text_draw_multiline(borne, X0 + 24, zone_haut(zone), ZONE_LARGEUR, 0, police, couleur);
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_menu_test_bas_texte(const char *utf8, int zone)
+{
+    static uint8_t texte[TEXTE_MAX];
+    copier_utf8(utf8, texte, TEXTE_MAX);
+    return bas_texte(texte, zone);
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_menu_test_bas_max(int zone)
+{
+    return zone_bas(zone);
+}
+
 static void dessiner_indisponible(void)
 {
     text_draw_multiline(t(
@@ -738,8 +823,7 @@ static void dessiner_accueil(void)
     text_draw(t("Code :"), X0 + 112, 325, FONT_NORMAL_BLACK, 0);
 
     if (etat.texte[0]) {
-        text_draw_multiline(etat.texte, X0 + 24, 360, LARGEUR - 48, 0, FONT_NORMAL_PLAIN,
-            etat.phase == BRUTUS_MENU_ERREUR ? COLOR_FONT_RED : COLOR_BLACK);
+        dessiner_texte_borne(etat.texte, ZONE_ACCUEIL, etat.phase == BRUTUS_MENU_ERREUR ? COLOR_FONT_RED : COLOR_BLACK);
     }
     dessiner_boutons_accueil();
 }
@@ -859,7 +943,7 @@ static void dessiner_session(void)
     input_box_draw(&boite_chat);
 
     if (etat.avis[0]) {
-        text_draw_multiline(etat.avis, X0 + 24, 376, LARGEUR - 48, 0, FONT_NORMAL_PLAIN, COLOR_FONT_RED);
+        dessiner_texte_borne(etat.avis, ZONE_AVIS, COLOR_FONT_RED);
     }
 
     for (unsigned int i = 0; i < nb_session; i++) {

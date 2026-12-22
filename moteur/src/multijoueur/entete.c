@@ -46,8 +46,12 @@ int brutus_entete_cle_partagee(config_key key)
     if (!nom) {
         return 0;
     }
-    // Options de jeu, plus la suppression des vieux messages (city_message_clear_old_messages)
-    return strncmp(nom, "gameplay_", 9) == 0 || key == CONFIG_UI_AUTO_DELETE_OLD_COMMON_MESSAGES;
+    // Options de jeu, plus la suppression des vieux messages (city_message_clear_old_messages).
+    // Chantier 3 (12/2026) : trois options de jeu d'Augustus n'ont pas le préfixe « gameplay_ » dans augustus.ini
+    // (« gp_ch_… » et « always_be_able_to_destroy_bridges ») : chaque joueur gardait la sienne (ponts détruisibles,
+    // lots de maisons fusionnés, demandes des entrepôts). Le test réseau vérifie toutes les CONFIG_GP_* de config.h.
+    return strncmp(nom, "gameplay_", 9) == 0 || strncmp(nom, "gp_", 3) == 0 ||
+        key == CONFIG_GP_CH_ALWAYS_DESTROY_BRIDGES || key == CONFIG_UI_AUTO_DELETE_OLD_COMMON_MESSAGES;
 }
 
 static int reglage_en_vigueur(brutus_reglage r)

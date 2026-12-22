@@ -21,6 +21,7 @@
 #include "building/figure.h"
 #include "building/maintenance.h"
 #include "building/menu.h"
+#include "building/properties.h"
 #include "building/rotation.h"
 #include "building/storage.h"
 #include "city/buildings.h"
@@ -47,6 +48,8 @@
 #include "game/undo.h"
 #include "map/bridge.h"
 #include "map/building.h"
+#include "map/figure.h"
+#include "figuretype/animal.h"
 #include "map/grid.h"
 #include "multijoueur/reseau.h"
 #include "multijoueur/simulation.h"
@@ -419,6 +422,33 @@ static int construction_autorisee(building_type type)
     return scenario_allowed_building(type);
 }
 
+// Chantier 3 (12/2026) : en solo, le fantôme pousse le mouton ou le zèbre au repos hors du chantier pendant le
+// survol. En multijoueur il ne le fait plus (chantier 1 : il changeait la partie du seul joueur qui survole), et la
+// case restait bloquée jusqu'à ce que le troupeau reparte de lui-même. La commande le pousse donc, dans la simulation (même résultat chez tous) :
+// la pose échoue cette fois-ci comme avant, l'animal s'écarte, et le clic suivant réussit. Le solo ne change pas.
+static void pousser_troupeaux(building_type type, int x0, int y0, int x1, int y1)
+{
+    if (!brutus_multijoueur_actif()) {
+        return;
+    }
+    int taille = building_properties_for_type(type)->size;
+    if (taille < 1) {
+        taille = 1;
+    }
+    int glisser = x0 != x1 || y0 != y1; // routes, murs, maisons… : chaque animal s'écarte d'une case
+    int centre = map_grid_offset(x1, y1);
+    int xmin = (x0 < x1 ? x0 : x1) - (taille - 1), xmax = (x0 > x1 ? x0 : x1) + (taille - 1);
+    int ymin = (y0 < y1 ? y0 : y1) - (taille - 1), ymax = (y0 > y1 ? y0 : y1) + (taille - 1);
+    for (int y = ymin < 0 ? 0 : ymin; y <= ymax && y < GRID_SIZE; y++) {
+        for (int x = xmin < 0 ? 0 : xmin; x <= xmax && x < GRID_SIZE; x++) {
+            int case_ = map_grid_offset(x, y);
+            if (map_has_figure_at(case_)) {
+                figure_animal_try_nudge_at(glisser ? case_ : centre, case_, glisser ? 1 : taille);
+            }
+        }
+    }
+}
+
 static int executer_construire(const brutus_commande *c)
 {
     building_type type = c->p[0];
@@ -438,6 +468,7 @@ static int executer_construire(const brutus_commande *c)
     int orientation_avant = city_view_orientation();
     city_view_brutus_forcer_orientation(c->p[8]);
 
+    pousser_troupeaux(type, x0, y0, x1, y1);
     building_construction_set_type(type, 0);
     building_rotation_brutus_ecrire(c->p[5], c->p[6], c->p[7]);
     int poses_avant = brutus_recap_compter_poses(); // M12 : récap du Versus (bâtiments construits)

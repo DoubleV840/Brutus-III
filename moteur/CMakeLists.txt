@@ -193,6 +193,22 @@ if(Git_FOUND)
     if(NOT BRUTUS_GIT_RESULT EQUAL 0)
         set(BRUTUS_REVISION "")
     endif()
+    # Brutus III (chantier 3) : date du commit en secondes, pour dire quel joueur a la version la plus récente
+    # (vérification de version du lobby, web/lockstep.js). 0 si inconnue : pas de vérification.
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} log -1 "--format=%ct"
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        RESULT_VARIABLE BRUTUS_GIT_RESULT
+        OUTPUT_VARIABLE BRUTUS_VERSION_NUM
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(NOT BRUTUS_GIT_RESULT EQUAL 0 OR NOT BRUTUS_VERSION_NUM MATCHES "^[0-9]+$")
+        set(BRUTUS_VERSION_NUM 0)
+    endif()
+endif()
+if(NOT DEFINED BRUTUS_VERSION_NUM OR BRUTUS_VERSION_NUM STREQUAL "")
+    set(BRUTUS_VERSION_NUM 0)
 endif()
 if(VERSION_REVISION STREQUAL " unknown development version")
     set(VERSION_REVISION "")

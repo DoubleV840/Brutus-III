@@ -301,3 +301,240 @@ test('envoi HTTP du rapport : POST texte sur /rapport, réussi sur 204', async (
   assert.equal(JSON.parse(appels[0].init.body).code, 'K7MPQ2');
   assert.equal(await LS.envoyerRapportHttp('ws://localhost:8787', {}, { fetch: async () => ({ status: 429 }) }), false);
 });
+
+// ------------------------------------------------------------------------------------------------
+// Chantier 3 (12/2026) : vérification de version entre joueurs. La version voyage dans le message PRET du lobby,
+// après l'octet « prêt » (un client d'avant n'envoie que cet octet).
+
+const V_ANCIENNE = { numero: 1766000000, revision: 'aaaaaaa du 17/12/2026', plateforme: 'web' };
+const V_RECENTE = { numero: 1766400000, revision: 'bbbbbbb du 22/12/2026', plateforme: 'web' };
+
+// Client relié à un faux relais : on lui injecte les messages du relais et on lit ce qu'il envoie.
+function clientRelie(jeu, options) {
+  let t = 0;
+  let ecouteur = null;
+  const envoyes = [];
+  const lock = LS.creerLockstep({
+    moteur: { ...fauxMoteur(), jeuEnCours: () => false },
+    transport: {
+      ouvrir(url, e) {
+        ecouteur = e;
+        return { envoyer(m) { envoyes.push(m); return true; }, fermer() {} };
+      },
+    },
+    horloge: { maintenant: () => t },
+    jeu,
+    ...options,
+  });
+  return {
+    lock,
+    envoyes,
+    recevoir(m) { ecouteur.message(m); },
+    avancer(ms) { t += ms; },
+  };
+}
+
+function joueursSalon(n, pseudos) {
+  return Array.from({ length: n }, (_, j) => ({ joueur: j, connecte: true, pseudo: (pseudos && pseudos[j]) || '' }));
+}
+
+function bienvenue(c, joueur, pseudos) {
+  c.recevoir(JSON.stringify({ type: 'bienvenue', version: 1, code: 'K7MPQ2', joueur, jeton: 'x'.repeat(32), joueursMax: 2,
+    info: '', reconnexion: false, joueurs: joueursSalon(2, pseudos) }));
+}
+
+function pretDe(joueur, pret, jeu) {
+  const donnees = jeu ? new Uint8Array([pret ? 1 : 0, ...LS.encoderVersion(jeu)]) : new Uint8Array([pret ? 1 : 0]);
+  const m = LS.encoder(LS.TYPE.PRET, 0, donnees, LS.DEST_TOUS, 0);
+  m[1] = joueur; // écrit par le relais
+  return m;
+}
+
+function demarrages(c) {
+  // L'hôte a décidé le départ (resynchronisation « tous prêts » demandée : il quitte le lobby)
+  return c.lock.interne.lobby ? 0 : 1;
+}
+
+test('encoderVersion / lireVersionPret : aller-retour, PRET d\'un octet = version plus ancienne', () => {
+  const lu = LS.lireVersionPret(new Uint8Array([1, ...LS.encoderVersion(V_RECENTE)]));
+  assert.deepEqual(lu, V_RECENTE);
+  assert.ok(LS.encoderVersion(V_RECENTE).length <= 200);
+  assert.deepEqual(LS.lireVersionPret(new Uint8Array([1])), { numero: 0, revision: '', plateforme: '' });
+  assert.equal(LS.comparerVersions(V_RECENTE, LS.lireVersionPret(new Uint8Array([1]))), 1);
+  assert.equal(LS.comparerVersions(V_ANCIENNE, V_RECENTE), -1);
+  assert.equal(LS.comparerVersions(V_RECENTE, { ...V_RECENTE, plateforme: 'app' }), 0);
+  assert.equal(LS.comparerVersions(V_RECENTE, { ...V_RECENTE, revision: 'ccccccc du 22/12/2026' }), 2);
+  assert.equal(LS.comparerVersions(null, V_RECENTE), null);
+  assert.equal(LS.comparerVersions({ numero: 0, revision: '', plateforme: 'web' }, V_RECENTE), null);
+});
+
+test('version : même révision, la partie démarre quand tous sont prêts', () => {
+  const hote = clientRelie(V_RECENTE);
+  hote.lock.creer(2, '', 'Léa');
+  bienvenue(hote, 0);
+  hote.lock.pret(true);
+  hote.recevoir(pretDe(1, true, V_RECENTE));
+  hote.lock.pomper();
+    assert.equal(hote.lock.etat().version, '');
+  assert.ok(demarrages(hote) > 0, 'la partie aurait dû partir');
+});
+
+test('version : l\'ami a une version plus récente → « recharge ta page », départ bloqué chez l\'hôte', () => {
+  const hote = clientRelie(V_ANCIENNE);
+  hote.lock.creer(2, '', 'Léa');
+  bienvenue(hote, 0, ['Léa', 'Marcus']);
+  hote.lock.pret(true);
+  hote.recevoir(pretDe(1, true, V_RECENTE));
+  hote.lock.pomper();
+    const e = hote.lock.etat();
+  assert.equal(e.version, 'Marcus a une version plus récente : recharge ta page.');
+  assert.ok(e.avis.startsWith(e.version), 'le message est montré dans la fenêtre Multijoueur');
+  assert.equal(demarrages(hote), 0, 'la partie ne doit pas partir');
+});
+
+test('version : l\'invité plus récent voit que l\'hôte doit recharger sa page', () => {
+  const invite = clientRelie(V_RECENTE);
+  invite.lock.rejoindre('K7MPQ2', 'Marcus');
+  bienvenue(invite, 1, ['Léa', 'Marcus']);
+  invite.recevoir(pretDe(0, true, V_ANCIENNE));
+  assert.equal(invite.lock.etat().version, 'Léa a une version plus ancienne : il faut recharger sa page.');
+});
+
+test('version : application plus ancienne en face → « mettre à jour son application »', () => {
+  const invite = clientRelie(V_RECENTE);
+  invite.lock.rejoindre('K7MPQ2', '');
+  bienvenue(invite, 1);
+  invite.recevoir(pretDe(0, true, { ...V_ANCIENNE, plateforme: 'app' }));
+  assert.equal(invite.lock.etat().version, 'Joueur 1 a une version plus ancienne : il faut mettre à jour son application.');
+});
+
+test('version : dans l\'application, la version plus récente en face → « mets à jour l\'application »', () => {
+  const invite = clientRelie({ ...V_ANCIENNE, plateforme: 'app' });
+  invite.lock.rejoindre('K7MPQ2', '');
+  bienvenue(invite, 1);
+  invite.recevoir(pretDe(0, true, V_RECENTE));
+  assert.equal(invite.lock.etat().version, 'Joueur 1 a une version plus récente : mets à jour l\'application.');
+});
+
+test('version : PRET sans version (client d\'avant ce chantier) → version plus ancienne, départ bloqué', () => {
+  const hote = clientRelie(V_RECENTE);
+  hote.lock.creer(2, '', '');
+  bienvenue(hote, 0);
+  hote.lock.pret(true);
+  hote.recevoir(pretDe(1, true, null));
+  hote.lock.pomper();
+    assert.match(hote.lock.etat().version, /^Joueur 2 a une version plus ancienne/);
+  assert.equal(demarrages(hote), 0);
+});
+
+test('version : sans version locale → aucune vérification, la partie démarre', () => {
+  const hote = clientRelie(undefined);
+  hote.lock.creer(2, '', '');
+  bienvenue(hote, 0);
+  hote.lock.pret(true);
+  hote.recevoir(pretDe(1, true, V_RECENTE));
+  hote.lock.pomper();
+    assert.equal(hote.lock.etat().version, '');
+  assert.ok(demarrages(hote) > 0);
+  // Et ce client n'ajoute rien après l'octet « prêt »
+  const prets = hote.envoyes.filter((m) => typeof m !== 'string' && m[0] === LS.TYPE.PRET);
+  assert.ok(prets.length > 0 && prets.every((m) => m.length === 9));
+});
+
+test('version : même date, révisions différentes → « rechargez la page tous les deux »', () => {
+  const invite = clientRelie(V_RECENTE);
+  invite.lock.rejoindre('K7MPQ2', '');
+  bienvenue(invite, 1);
+  invite.recevoir(pretDe(0, true, { ...V_RECENTE, revision: 'ccccccc du 22/12/2026' }));
+  assert.equal(invite.lock.etat().version, 'Versions du jeu différentes : rechargez la page tous les deux.');
+});
+
+test('version : PRET redit hors lobby à une arrivée (Coop commencée : le nouveau venu apprend la version)', () => {
+  const hote = clientRelie(V_RECENTE);
+  hote.lock.creer(2, '', '');
+  bienvenue(hote, 0);
+  hote.lock.interne.lobby = false; // partie commencée
+  const avant = hote.envoyes.length;
+  hote.recevoir(JSON.stringify({ type: 'joueur-arrive', joueur: 1, joueurs: joueursSalon(2) }));
+  const prets = hote.envoyes.slice(avant).filter((m) => typeof m !== 'string' && m[0] === LS.TYPE.PRET);
+  assert.equal(prets.length, 1);
+  assert.deepEqual(LS.lireVersionPret(prets[0].subarray(8)), V_RECENTE);
+});
+
+test('version : l\'invité refuse la partie d\'un hôte d\'une autre version', () => {
+  let charges = 0;
+  const invite = clientRelie(V_RECENTE, {
+    moteur: { ...fauxMoteur(), activer() {}, desactiver() {}, ecrireFichier() {}, charger() { charges++; return true; } },
+    chemin: '/tmp/x.sav',
+  });
+  invite.lock.rejoindre('K7MPQ2', '');
+  bienvenue(invite, 1);
+  invite.recevoir(pretDe(0, true, V_ANCIENNE));
+  const charge = LS.fabriquerCharge(1, [0, 1], 100, 0, new Uint8Array([1, 2, 3]));
+  const morceaux = new Uint8Array(12 + charge.length);
+  const v = new DataView(morceaux.buffer);
+  v.setUint32(0, 7, true);
+  v.setUint32(4, charge.length, true);
+  v.setUint32(8, 0, true);
+  morceaux.set(charge, 12);
+  const m = LS.encoder(LS.TYPE.SAUVEGARDE, 0, morceaux, 1, 1);
+  m[1] = 0;
+  invite.recevoir(m);
+  const e = invite.lock.etat();
+  assert.equal(charges, 0, 'la partie ne doit pas être chargée');
+  assert.equal(e.phase, 'erreur');
+  assert.match(e.texte, /version plus ancienne/);
+});
+
+// Relecture finale (I1) : un hôte qui recharge sa page en cours de partie après une mise en ligne a une autre
+// version que ses invités. Il doit la redire à son retour, et ne pas charger la partie d'un invité d'une autre version.
+function hoteRecharge(jeu, moteur) {
+  const c = clientRelie(jeu, {
+    moteur: { ...fauxMoteur(), jeuEnCours: () => false, ...moteur },
+    chemin: '/tmp/x.sav',
+    stockage: { lire: () => ({ code: 'K7MPQ2', jeton: 'x'.repeat(32), joueur: 0, pseudo: '', lobby: false }), ecrire() {}, effacer() {} },
+  });
+  c.lock.reprendre();
+  c.recevoir(JSON.stringify({ type: 'bienvenue', version: 1, code: 'K7MPQ2', joueur: 0, jeton: 'x'.repeat(32), joueursMax: 2,
+    info: '', reconnexion: true, joueurs: joueursSalon(2) }));
+  return c;
+}
+
+function sauvegardeDe(joueur, dest) {
+  const charge = LS.fabriquerCharge(1, [0, 1], 100, 0, new Uint8Array([1, 2, 3]));
+  const morceaux = new Uint8Array(12 + charge.length);
+  const v = new DataView(morceaux.buffer);
+  v.setUint32(0, 7, true);
+  v.setUint32(4, charge.length, true);
+  v.setUint32(8, 0, true);
+  morceaux.set(charge, 12);
+  const m = LS.encoder(LS.TYPE.SAUVEGARDE, 0, morceaux, dest, 1);
+  m[1] = joueur;
+  return m;
+}
+
+test('version : page rechargée en cours de partie → la version est redite au retour', () => {
+  const hote = hoteRecharge(V_RECENTE);
+  const prets = hote.envoyes.filter((m) => typeof m !== 'string' && m[0] === LS.TYPE.PRET);
+  assert.equal(prets.length, 1, 'un PRET avec la version doit partir au retour');
+  assert.deepEqual(LS.lireVersionPret(prets[0].subarray(8)), V_RECENTE);
+});
+
+test('version : hôte rechargé avec une autre version → il ne charge pas la partie de l\'invité', () => {
+  let charges = 0;
+  const hote = hoteRecharge(V_RECENTE, { activer() {}, desactiver() {}, ecrireFichier() {}, charger() { charges++; return true; } });
+  assert.equal(hote.lock.interne.attendSauvegardeInvite, true);
+  hote.recevoir(pretDe(1, false, V_ANCIENNE));
+  hote.recevoir(sauvegardeDe(1, 0));
+  assert.equal(charges, 0, 'la partie de l\'invité ne doit pas être chargée');
+  assert.match(hote.lock.etat().avis, /version plus ancienne/);
+});
+
+test('version : message court (100 caractères au plus, deux lignes) avec un pseudo de 20', () => {
+  const pseudo = 'Abcdefghijklmnopqrst';
+  for (const [locale, distante] of [[V_ANCIENNE, V_RECENTE], [V_RECENTE, V_ANCIENNE], [{ ...V_ANCIENNE, plateforme: 'app' }, V_RECENTE], [V_RECENTE, { ...V_ANCIENNE, plateforme: 'app' }]]) {
+    const cmp = LS.comparerVersions(locale, distante);
+    const texte = LS.messageVersion(cmp, distante, pseudo, locale.plateforme);
+    assert.ok(texte.length <= 100, texte);
+  }
+});

@@ -12,7 +12,8 @@ import { DurableObject } from "cloudflare:workers";
 import {
   ALPHABET_CODE, DEST_AUTRES, DEST_TOUS, ESSAIS_CREATION, FERMETURE, INFO_MAX, LONGUEUR_CODE, MESSAGES, nettoyerPseudo,
   TAILLE_ENTETE, TAILLE_MAX_MESSAGE, TYPE, TYPES_CONNUS, TYPES_POUR_TOUS, TYPES_POUR_UN, VERSION_PROTOCOLE,
-  RAPPORT_DUREE_S, RAPPORT_TAILLE_MAX, RAPPORTS_PAR_SALON, codeValide, origineAcceptee, rapportValide,
+  RAPPORT_DUREE_S, RAPPORT_TAILLE_MAX, RAPPORTS_PAR_SALON, RAPPORTS_PAR_JOUR, NOM_QUOTA_RAPPORTS,
+  codeValide, origineAcceptee, rapportValide,
 } from "./protocole.js";
 
 // ---------------------------------------------------------------------------
@@ -121,15 +122,18 @@ function delaiFermetureMs(env) {
 
 // Chantier 1 (12/2026) : rapport de partie envoyé par la page (journal du client réseau), rangé dans KV.
 // Corps en text/plain (JSON) : pas de demande préalable CORS. Voir docs/protocole.md, « Rapports de partie ».
+// Chantier 3 (12/2026) : origine exigée (un navigateur l'envoie toujours sur un POST d'un autre site), salon
+// existant, compte tenu par le salon (plus de KV list, limitée elle aussi à 1 000 par jour sur l'offre gratuite),
+// quota global du jour, corps lu avec un plafond, Vary: Origin, et 503 avec CORS si KV ou le salon échoue.
 async function recevoirRapport(requete, env) {
   const origine = requete.headers.get("Origin");
-  if (!origineAcceptee(origine)) {
+  if (!origine || !origineAcceptee(origine)) {
     return reponseTexte(403, "Origine refusée.");
   }
-  const cors = origine ? { "access-control-allow-origin": origine } : {};
   const repondre = (statut, texte) => {
     const r = texte ? reponseTexte(statut, texte) : new Response(null, { status: statut });
-    for (const [k, v] of Object.entries(cors)) r.headers.set(k, v);
+    r.headers.set("access-control-allow-origin", origine);
+    r.headers.set("vary", "Origin");
     return r;
   };
   if (requete.method !== "POST") {
@@ -141,8 +145,8 @@ async function recevoirRapport(requete, env) {
   if (Number(requete.headers.get("content-length") || 0) > RAPPORT_TAILLE_MAX) {
     return repondre(413, "Rapport trop gros.");
   }
-  const texte = await requete.text();
-  if (new TextEncoder().encode(texte).length > RAPPORT_TAILLE_MAX) {
+  const texte = await lireCorpsBorne(requete, RAPPORT_TAILLE_MAX);
+  if (texte === null) {
     return repondre(413, "Rapport trop gros.");
   }
   let objet;
@@ -155,14 +159,57 @@ async function recevoirRapport(requete, env) {
   if (!valide.ok) {
     return repondre(400, valide.erreur);
   }
-  const prefixe = "r:" + objet.code + ":";
-  const deja = await env.RAPPORTS.list({ prefix: prefixe, limit: RAPPORTS_PAR_SALON });
-  if (deja.keys.length >= RAPPORTS_PAR_SALON) {
-    return repondre(429, "Assez de rapports pour ce salon.");
+  try {
+    // Le salon d'abord (404 s'il n'existe pas, 429 s'il a déjà ses 5 rapports), puis le quota du jour.
+    const salon = await demanderSalon(env, objet.code, "rapport");
+    if (salon.status !== 200) {
+      return repondre(salon.status, salon.status === 404 ? "Salon inconnu." : "Assez de rapports pour ce salon.");
+    }
+    const quota = await demanderSalon(env, NOM_QUOTA_RAPPORTS, "quota-rapport");
+    if (quota.status !== 200) {
+      return repondre(429, "Assez de rapports pour aujourd'hui.");
+    }
+    const hasard = [...crypto.getRandomValues(new Uint8Array(4))].map((o) => o.toString(16).padStart(2, "0")).join("");
+    await env.RAPPORTS.put("r:" + objet.code + ":" + new Date().toISOString() + ":" + hasard, texte, { expirationTtl: RAPPORT_DUREE_S });
+  } catch {
+    return repondre(503, "Rapport non rangé, réessaie plus tard.");
   }
-  const hasard = [...crypto.getRandomValues(new Uint8Array(4))].map((o) => o.toString(16).padStart(2, "0")).join("");
-  await env.RAPPORTS.put(prefixe + new Date().toISOString() + ":" + hasard, texte, { expirationTtl: RAPPORT_DUREE_S });
   return repondre(204);
+}
+
+/** Chantier 3 : action interne d'un Durable Object (salon ou quota), sans WebSocket. */
+function demanderSalon(env, nom, action) {
+  const stub = env.SALONS.get(env.SALONS.idFromName(nom));
+  return stub.fetch(new Request("https://salon/" + action, { method: "POST" }));
+}
+
+/** Chantier 3 : lit le corps sans dépasser `max` octets (null au-delà : la lecture s'arrête là). */
+async function lireCorpsBorne(requete, max) {
+  if (!requete.body) {
+    return "";
+  }
+  const lecteur = requete.body.getReader();
+  const morceaux = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await lecteur.read();
+    if (done) {
+      break;
+    }
+    total += value.byteLength;
+    if (total > max) {
+      await lecteur.cancel().catch(() => {});
+      return null;
+    }
+    morceaux.push(value);
+  }
+  const tout = new Uint8Array(total);
+  let p = 0;
+  for (const m of morceaux) {
+    tout.set(m, p);
+    p += m.byteLength;
+  }
+  return new TextDecoder().decode(tout);
 }
 
 function reponseTexte(statut, texte) {
@@ -216,6 +263,35 @@ export class Salon extends DurableObject {
     const action = url.pathname.slice(1);
     const code = url.searchParams.get("code");
     const pseudo = nettoyerPseudo(url.searchParams.get("pseudo")); // M12 : pseudo du joueur (facultatif)
+
+    // Chantier 3 : rapports de partie. Le salon doit exister et en compte 5 au plus (RAPPORTS_PAR_SALON).
+    if (action === "rapport") {
+      if (!this.salon) {
+        return new Response(null, { status: 404 });
+      }
+      const deja = this.salon.rapports || 0;
+      if (deja >= RAPPORTS_PAR_SALON) {
+        return new Response(null, { status: 429 });
+      }
+      this.salon.rapports = deja + 1;
+      await this.ctx.storage.put("salon", this.salon);
+      return new Response(null, { status: 200 });
+    }
+    // Chantier 3 : quota global du jour (instance NOM_QUOTA_RAPPORTS seulement, jamais un salon).
+    if (action === "quota-rapport") {
+      const jour = new Date().toISOString().slice(0, 10);
+      const q = (await this.ctx.storage.get("quota")) || { jour, n: 0 };
+      if (q.jour !== jour) {
+        q.jour = jour;
+        q.n = 0;
+      }
+      if (q.n >= RAPPORTS_PAR_JOUR) {
+        return new Response(null, { status: 429 });
+      }
+      q.n++;
+      await this.ctx.storage.put("quota", q);
+      return new Response(null, { status: 200 });
+    }
 
     if (action === "creer") {
       if (this.salon) {
