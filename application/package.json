@@ -25,5 +25,57 @@
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "playwright-core": "1.66.1"
+  },
+  "build": {
+    "appId": "fr.ivwi.brutus",
+    "productName": "Brutus III",
+    "directories": {
+      "output": "dist",
+      "buildResources": "ressources"
+    },
+    "files": [
+      "src/**",
+      "genere/**",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asar": true,
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "ressources/icone.png",
+      "category": "public.app-category.strategy-games",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Brutus III cherche les parties « En local » sur ce réseau et accueille celles que tu crées."
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "ressources/icone.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Brutus III"
+    },
+    "artifactName": "Brutus-III-${version}-${os}-${arch}.${ext}"
   }
 }
