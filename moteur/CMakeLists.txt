@@ -179,11 +179,15 @@ endif()
 
 # Brutus III : moteur/ est un subtree sans .git propre, la version vient donc
 # du dépôt parent (commit court et sa date), affichée au menu principal.
+# C'est le dernier commit qui touche le jeu (moteur/ et web/, sans web/test) : un commit de documentation, du relais
+# ou des outils ne change pas la version, et l'application et le site construits à des commits différents mais avec
+# le même jeu peuvent jouer ensemble (vérification de version du lobby, chantier 3).
+set(BRUTUS_CHEMINS_JEU . ../web ":(exclude)../web/test")
 set(BRUTUS_REVISION "")
 find_package(Git QUIET)
 if(Git_FOUND)
     execute_process(
-        COMMAND ${GIT_EXECUTABLE} log -1 "--format=%h du %cd" "--date=format:%d/%m/%Y"
+        COMMAND ${GIT_EXECUTABLE} log -1 "--format=%h du %cd" "--date=format:%d/%m/%Y" -- ${BRUTUS_CHEMINS_JEU}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         RESULT_VARIABLE BRUTUS_GIT_RESULT
         OUTPUT_VARIABLE BRUTUS_REVISION
@@ -196,7 +200,7 @@ if(Git_FOUND)
     # Brutus III (chantier 3) : date du commit en secondes, pour dire quel joueur a la version la plus récente
     # (vérification de version du lobby, web/lockstep.js). 0 si inconnue : pas de vérification.
     execute_process(
-        COMMAND ${GIT_EXECUTABLE} log -1 "--format=%ct"
+        COMMAND ${GIT_EXECUTABLE} log -1 "--format=%ct" -- ${BRUTUS_CHEMINS_JEU}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         RESULT_VARIABLE BRUTUS_GIT_RESULT
         OUTPUT_VARIABLE BRUTUS_VERSION_NUM

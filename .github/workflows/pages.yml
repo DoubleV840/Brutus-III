@@ -30,6 +30,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Version du jeu = dernier commit qui touche moteur/ ou web/ (moteur/CMakeLists.txt) : il faut l'historique.
+          fetch-depth: 0
 
       - name: Installer Emscripten
         uses: mymindstorm/setup-emsdk@v16
