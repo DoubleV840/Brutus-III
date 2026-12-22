@@ -4,7 +4,7 @@ import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  adressesDiffusion, creerAnnonceur, creerEcouteur, libellePartie, lireAnnonce, paquetAnnonce,
+  adressesDiffusion, creerAnnonceur, creerEcouteur, identifiantAnnonce, libellePartie, lireAnnonce, paquetAnnonce,
 } from "../src/reseau/decouverte.js";
 
 const partie = { id: "a1b2c3", pseudo: "Willi", code: "ABCDEF", codeLocal: "GHJKMN", port: 47800, info: "Coop à 2", joueurs: 1, places: 2, protocole: 1 };
@@ -23,6 +23,13 @@ describe("annonces", () => {
   test("aller-retour, avec l'adresse source", () => {
     const lue = lireAnnonce(paquetAnnonce(partie), "192.168.1.23");
     assert.deepEqual(lue, { ...partie, adresse: "192.168.1.23" });
+  });
+
+  test("l'identifiant d'une application est accepté par les autres", () => {
+    const a = identifiantAnnonce();
+    const b = identifiantAnnonce();
+    assert.notEqual(a, b);
+    assert.ok(lireAnnonce(paquetAnnonce({ ...partie, id: a, info: "Coop à 2, carte Caesarea" }), "192.168.1.23"));
   });
 
   test("paquets invalides refusés", () => {

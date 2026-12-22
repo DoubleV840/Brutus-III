@@ -221,6 +221,20 @@ describe('multijoueur « En local »', () => {
     assert.equal(f.appels.filter((a) => a[0] === 'annoncer').length, 0, 'un invité n\'annonce rien');
   });
 
+  test('en local, la fenêtre ne montre que le code court (titre et ligne d\'état)', async () => {
+    const f = fauxLocal();
+    const { l } = creerLocal(f);
+    await l.actionCreer(2);
+    const e = { ...etatHote('salon'), texte: 'En attente d\'un autre joueur. Code de la partie : ABCDEF' };
+    const v = l.vue(e);
+    assert.equal(v.code, 'GHJKMN');
+    assert.equal(v.texte, 'En attente d\'un autre joueur. Code de la partie : GHJKMN');
+    assert.equal(v.phase, 'salon');
+    assert.equal(e.texte.indexOf('GHJKMN'), -1, 'état du client inchangé');
+    assert.deepEqual(creerLocal(fauxLocal()).l.vue({ phase: 'salon', code: 'ABCDEF', texte: 'Code : ABCDEF', salon: [] }).texte,
+      'Code : ABCDEF', 'en ligne : rien ne change');
+  });
+
   test('reprise après rechargement de la page : même relais', async () => {
     const f = fauxLocal();
     const { l, session } = creerLocal(f);

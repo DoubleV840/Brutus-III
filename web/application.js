@@ -334,6 +334,20 @@
       return { base: s.base, hote: !!s.hote };
     }
 
+    // Ce que la fenêtre du jeu affiche : en local, le code court partout (titre et ligne d'état) au lieu du code
+    // du salon. L'état du client n'est pas modifié.
+    function vue(e) {
+      var v = {};
+      for (var cle in e) {
+        v[cle] = e[cle];
+      }
+      v.code = suivre(e);
+      if (e.code && v.code && v.code !== e.code && typeof e.texte === "string") {
+        v.texte = e.texte.split(e.code).join(v.code);
+      }
+      return v;
+    }
+
     return {
       choisir: choisir,
       choixRetenu: choixRetenu,
@@ -342,6 +356,7 @@
       actionRejoindreCode: actionRejoindreCode,
       actionRejoindrePartie: actionRejoindrePartie,
       suivre: suivre,
+      vue: vue,
       reprise: reprise,
     };
   }

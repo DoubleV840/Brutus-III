@@ -5,7 +5,6 @@
 // (brutus://jeu/donnees/…), et fait pour elle ce qu'une page ne peut pas faire : choisir un dossier, écrire les
 // sauvegardes, lancer le relais d'une partie « En local », annoncer et chercher les parties sur le réseau.
 // Les fichiers de Caesar III ne quittent jamais l'ordinateur : rien ici ne les envoie nulle part.
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -17,13 +16,15 @@ import { derniereVersion } from "./mise-a-jour.js";
 import { envoyerRapportsEnAttente } from "./rapports-differes.js";
 import { demarrerRelaisLocal } from "./relais/relais-local.js";
 import { adresseDuCode, encoderCodeLocal, PORT_LOCAL, trouverParCode } from "./reseau/code-local.js";
-import { creerAnnonceur, creerEcouteur, libellePartie } from "./reseau/decouverte.js";
+import { creerAnnonceur, creerEcouteur, identifiantAnnonce, libellePartie } from "./reseau/decouverte.js";
 
 const ICI = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = path.join(ICI, "..", "genere", "page", "index.html");
 const RELAIS_EN_LIGNE = "https://brutus-relais.brutus-iii-serveur-multi.workers.dev";
 const ORIGINE = "brutus://jeu";
 const MAC = process.platform === "darwin";
+// BRUTUS_JOURNAL=1 : ce que fait « En local » s'écrit dans la sortie (pour chercher une panne).
+const journal = process.env.BRUTUS_JOURNAL ? (...m) => console.log("[en local]", ...m) : () => {};
 
 // --profil=<nom> : un dossier de données à part (deux instances sur le même ordinateur, pour les essais).
 const profil = (process.argv.find((a) => a.startsWith("--profil=")) || "").slice("--profil=".length).replace(/[^\w-]/g, "");
@@ -117,7 +118,7 @@ async function servir(requete) {
 }
 
 // --- « En local » ---
-const local = { relais: null, demarrage: null, codeLocal: null, annonceur: null, ecouteur: null, id: crypto.randomUUID() };
+const local = { relais: null, demarrage: null, codeLocal: null, annonceur: null, ecouteur: null, id: identifiantAnnonce() };
 
 async function heberger() {
   if (!local.demarrage) {
@@ -140,6 +141,7 @@ const VERSION_PROTOCOLE = await import(pathToFileURL(path.join(ICI, "..", "gener
   .then((m) => m.VERSION_PROTOCOLE);
 
 function annoncer(p) {
+  journal("annonce", local.relais ? "" : "(pas de relais)", JSON.stringify(p));
   if (!local.relais) return;
   const valide = p && typeof p === "object" && typeof p.code === "string";
   local.relais.definirPartie(valide ? { code: p.code, pseudo: String(p.pseudo || ""), codeLocal: local.codeLocal } : null);
@@ -151,6 +153,7 @@ function annoncer(p) {
 }
 
 function chercher(oui) {
+  journal("recherche", oui, local.ecouteur ? "(déjà)" : "");
   if (!oui) {
     local.ecouteur?.arreter();
     local.ecouteur = null;
@@ -162,6 +165,7 @@ function chercher(oui) {
       const liste = parties.filter((p) => p.id !== local.id).map((p) => ({
         libelle: libellePartie(p), base: `ws://${p.adresse}:${p.port}`, code: p.code, codeLocal: p.codeLocal,
       }));
+      journal("parties", JSON.stringify(liste));
       fenetre?.webContents.send("local:parties", liste);
     },
   });

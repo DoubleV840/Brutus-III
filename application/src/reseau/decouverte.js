@@ -5,6 +5,7 @@
 // Les autres applications écoutent ce port et montrent « Partie de <pseudo>, sur ce réseau ». L'adresse retenue pour
 // rejoindre est l'adresse source de l'annonce reçue : celle de l'interface par laquelle l'hôte est joignable.
 // L'annonce ne contient que : pseudo, code du salon, code court, port du relais, ligne d'information, places.
+import crypto from "node:crypto";
 import dgram from "node:dgram";
 import os from "node:os";
 
@@ -43,6 +44,11 @@ export function lireAnnonce(octets, adresse) {
     id: o.id, pseudo: nettoyerPseudo(o.pseudo), code: o.code, codeLocal: o.codeLocal, port: o.port, info: o.info,
     joueurs: o.joueurs, places: o.places, protocole: o.protocole, adresse: String(adresse),
   };
+}
+
+/** Identifiant d'une application qui annonce (16 caractères hexadécimaux, au format que lireAnnonce accepte). */
+export function identifiantAnnonce() {
+  return crypto.randomBytes(8).toString("hex");
 }
 
 export function libellePartie(p) {

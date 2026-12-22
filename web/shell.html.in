@@ -698,11 +698,7 @@
       function multiAfficher(e) {
         if (appliLocal) {
           // Chantier 4 : en local, le code affiché est le code court de l'hôte ; erreurs « En local » (aucune partie…)
-          var vu = {};
-          for (var cle in e) {
-            vu[cle] = e[cle];
-          }
-          vu.code = appliLocal.suivre(e);
+          var vu = appliLocal.vue(e);
           if (multi.erreurLocale && (e.phase === 'inactif' || e.phase === 'erreur')) {
             vu.phase = 'erreur';
             vu.texte = multi.erreurLocale;
