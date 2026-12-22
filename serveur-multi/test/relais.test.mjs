@@ -463,6 +463,7 @@ describe("relais Brutus III", () => {
     assert.equal(await poignee("/creer?version=1", "http://127.0.0.1:8000"), 101);
     assert.equal(await poignee("/creer?version=1", "https://brutus.ivwi.fr"), 101);
     assert.equal(await poignee("/creer?version=1", null), 101);
+    assert.equal(await poignee("/creer?version=1", "brutus://jeu"), 101); // chantier 4 : application pour ordinateur
     assert.equal(await poignee("/creer?version=1", "https://exemple.com"), 403);
     assert.equal(await poignee("/creer?version=1", "https://brutus.ivwi.fr.exemple.com"), 403);
     assert.equal(await poignee("/rejoindre/ABCDEF?version=1", "http://localhost.exemple.com"), 403);

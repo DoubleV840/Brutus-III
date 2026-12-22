@@ -75,12 +75,16 @@ export const MESSAGES = {
   "reserve-a-l-hote": "Seul l'hôte (joueur 0) peut faire cette demande.",
 };
 
+// Chantier 4 (12/2026) : origine de la page dans l'application pour ordinateur (Electron, protocole brutus://jeu).
+export const ORIGINE_APPLICATION = "brutus://jeu";
+
 export function origineAcceptee(origine) {
   // Pas d'en-tête Origin : client hors navigateur (démo Node, tests). Un tel client peut
   // de toute façon mettre l'origine qu'il veut ; la vérification protège les joueurs contre
   // une page d'un autre site ouverte dans leur navigateur, pas contre l'abus (voir M13).
   if (origine === null) return true;
   if (origine === "https://brutus.ivwi.fr") return true;
+  if (origine === ORIGINE_APPLICATION) return true;
   return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(origine);
 }
 
