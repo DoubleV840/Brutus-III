@@ -218,7 +218,7 @@ Exemple (en-tête, puis les 12 premiers octets du premier morceau) :
 
 **Flux numéroté.** Les données de `TOUR`, `VITESSE` et `EMPREINTE` commencent par un `u32` : le numéro d'ordre du message chez son émetteur, remis à 0 à chaque époque. Le client se livre ses propres messages au moment de l'envoi (il n'attend plus l'écho du relais), ignore un numéro déjà vu (doublon) et range un numéro en avance (désordre, 64 au plus) jusqu'à ce que le trou soit comblé. Un message d'une autre époque est ignoré sans être compté comme vu. Le relais ne lit pas ce numéro : il continue d'exiger `dest = 0xFF` et de renvoyer ces messages à tous, émetteur compris (l'écho sert de copie de secours).
 
-**Délai d'entrée adaptatif.** Chaque client règle lui-même son avance D (en groupes de 5 ticks) sur les allers-retours `PING` mesurés : `D = plafond((moyenne/2 + max(20 ms, durée d'un groupe, 2 écarts-types)) / durée d'un groupe)`, entre 2 et 600 ms de jeu. D monte tout de suite et baisse d'un groupe au plus toutes les 5 s. Un `TOUR` est accepté jusqu'à 97 groupes en avance.
+**Délai d'entrée adaptatif.** Chaque client règle lui-même son avance D (en groupes de 5 ticks) sur les allers-retours `PING` mesurés : `D = plafond((moyenne/2 + max(20 ms, durée d'un groupe, 2 écarts-types)) / durée d'un groupe)`, entre 2 et 600 ms de jeu. D monte tout de suite ; il baisse toutes les 5 s d'au plus un groupe ou 80 ms de jeu (le plus grand des deux), et repasse aussitôt sous 600 ms de jeu quand la vitesse baisse. Un `TOUR` est accepté jusqu'à 2 × (D maximal à 500 %) groupes en avance, soit 120 groupes.
 
 **Cadence souple.** Quand le client n'a plus aucun groupe complet d'avance, ses ticks durent 20 % de plus : le joueur en avance recule doucement au lieu de jouer par à-coups.
 

@@ -174,6 +174,55 @@ test('grande vitesse : D en groupes plus grand à 500 %, toujours sous 600 ms de
 
 // ---------------------------------------------------------------- tâche 4 : cadence souple
 
+test('500 %, relais à 600 ms, un joueur figé 3 s : aucun TOUR refusé, la partie repart', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 600, gigueMs: 0, graine: 12 });
+  r.avancer(15000);
+  r.clients[0].moteur.demanderVitesse(3);
+  r.avancer(20000);
+  assert.equal(r.clients[0].moteur.vitesse(), 500);
+  const lock1 = r.clients[1].lock;
+  const pomper = lock1.pomper;
+  lock1.pomper = () => {}; // machine lente ou onglet gelé : ses messages arrivent toujours
+  r.avancer(3000);
+  lock1.pomper = pomper;
+  const avant = r.mesures().ticks.slice();
+  r.avancer(30000);
+  const m = r.mesures();
+  assert.deepEqual(r.clients.map((c) => c.lock.stats.toursIgnores), [0, 0], resume(m));
+  m.ticks.forEach((t, i) => assert.ok(t - avant[i] > 1000, 'partie arrêtée : ' + resume(m)));
+  assert.equal(m.divergences, 0, resume(m));
+});
+
+test('retour de 500 % à 100 % : D repasse sous 600 ms de jeu tout de suite', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 150, gigueMs: 20, graine: 12 });
+  r.avancer(15000);
+  r.clients[0].moteur.demanderVitesse(3);
+  r.avancer(30000);
+  r.clients[0].moteur.demanderVitesse(-3);
+  r.avancer(2000);
+  assert.equal(r.clients[0].moteur.vitesse(), 100);
+  for (const d of r.mesures().D) {
+    assert.ok(d <= dMax(100), `D (${d}) au-delà de 600 ms de jeu (${dMax(100)} groupes) : ` + resume(r.mesures()));
+  }
+  assert.equal(r.mesures().divergences, 0);
+});
+
+test('latence aberrante passagère à 500 % : D revient en moins d\'une minute', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 60, gigueMs: 10, graine: 10 });
+  r.avancer(15000);
+  r.clients[0].moteur.demanderVitesse(3);
+  r.avancer(15000);
+  assert.equal(r.clients[0].moteur.vitesse(), 500);
+  const normal = Math.max(...r.mesures().D);
+  r.regler({ latenceMs: 5000, gigueMs: 0 });
+  r.avancer(1000);
+  r.regler({ latenceMs: 60, gigueMs: 10 });
+  r.avancer(60000);
+  const m = r.mesures();
+  for (const d of m.D) assert.ok(d <= normal + 1, `D (${d}) devrait être revenu près de ${normal} : ` + resume(m));
+  assert.equal(m.divergences, 0, resume(m));
+});
+
 test('cadence souple : au moins deux fois moins d\'arrêts nets', () => {
   const avec = creerReseau({ joueurs: 2, latenceMs: 250, gigueMs: 80, graine: 13 });
   const sans = creerReseau({ joueurs: 2, latenceMs: 250, gigueMs: 80, graine: 13, lockstep: { cadenceSouple: false } });

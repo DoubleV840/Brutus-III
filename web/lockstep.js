@@ -37,10 +37,12 @@
   // Chantier 2 : délai d'entrée adaptatif. Chaque client règle son avance (s.D, en groupes) sur la latence mesurée
   // vers les autres joueurs ; o.delai reste le nombre de groupes vides au début d'une époque, le même chez tous.
   var DELAI_MAX_MS = 600; // avance maximale, en millisecondes de jeu
-  var FENETRE_TOURS = 97; // TOUR acceptés jusqu'à prochain + 96 groupes (2 × 48 + 1), la même chez tous
   var MARGE_MIN_MS = 20;
   var ALLERS_RETOURS_GARDES = 10;
-  var BAISSE_DELAI_MS = 5000; // D baisse d'au plus un groupe toutes les 5 s (il monte tout de suite)
+  // D baisse toutes les 5 s d'au plus un groupe ou 80 ms de jeu (le plus grand des deux) ; il monte tout de suite
+  // et redescend aussitôt sous 600 ms de jeu quand la vitesse baisse.
+  var BAISSE_DELAI_MS = 5000;
+  var BAISSE_DELAI_PAS_MS = 80;
   // Chantier 2 : connexion directe entre joueurs (WebRTC). Le relais reste le chemin de référence : ces messages-là
   // partent AUSSI par chaque canal direct ouvert, et le premier arrivé sert (flux numéroté, PING dédoublonné).
   var TYPES_DIRECTS = {};
@@ -706,6 +708,9 @@
     }
     var G = o.groupe;
     var D = o.delai;
+    // TOUR acceptés jusqu'à prochain + 2 × (D maximal à la vitesse la plus rapide) groupes : l'émetteur peut avoir
+    // notre avance de retard sur nous plus la sienne d'avance (121 groupes pour des groupes de 5 ticks).
+    var fenetreTours = 2 * Math.max(D, Math.ceil(DELAI_MAX_MS / (MS_PAR_TICK_RAPIDE[5] * G))) + 1;
 
     var stats = {
       groupes: 0,
@@ -1742,9 +1747,17 @@
 
     // Chantier 2 : avance nécessaire pour que nos TOUR arrivent à temps chez le plus lointain des autres joueurs :
     // un aller simple (moitié de l'aller-retour moyen d'un PING) plus une marge contre la gigue.
+    function msGroupeCourant() {
+      return msParTick(s.vitesseCommune ? s.vitesseCommune.pct : moteur.vitesse()) * G;
+    }
+
+    function delaiMaxCourant() {
+      return Math.max(D, Math.ceil(DELAI_MAX_MS / msGroupeCourant()));
+    }
+
     function delaiVoulu() {
-      var msGroupe = msParTick(s.vitesseCommune ? s.vitesseCommune.pct : moteur.vitesse()) * G;
-      var dMax = Math.max(D, Math.ceil(DELAI_MAX_MS / msGroupe));
+      var msGroupe = msGroupeCourant();
+      var dMax = delaiMaxCourant();
       var besoin = 0;
       for (var i = 0; i < s.attendus.length; i++) {
         var l = s.allersRetours[s.attendus[i]];
@@ -1766,11 +1779,15 @@
     function ajusterDelai(t) {
       var voulu = delaiVoulu();
       var avant = s.D;
-      if (voulu > s.D) {
+      if (s.D > delaiMaxCourant()) {
+        // La vitesse a baissé : moins d'avance ne perd rien (on cesse seulement d'envoyer en avance).
+        s.D = Math.max(voulu, delaiMaxCourant());
+        s.derniereBaisseD = t;
+      } else if (voulu > s.D) {
         s.D = voulu;
         s.derniereBaisseD = t;
       } else if (voulu < s.D && t - s.derniereBaisseD >= BAISSE_DELAI_MS) {
-        s.D--;
+        s.D = Math.max(voulu, s.D - Math.max(1, Math.ceil(BAISSE_DELAI_PAS_MS / msGroupeCourant())));
         s.derniereBaisseD = t;
       } else if (voulu === s.D) {
         s.derniereBaisseD = Math.max(s.derniereBaisseD, t - BAISSE_DELAI_MS);
@@ -1846,7 +1863,7 @@
         return;
       }
       var k = delta / G;
-      if (k < D || k < s.prochain || k >= s.prochain + FENETRE_TOURS) {
+      if (k < D || k < s.prochain || k >= s.prochain + fenetreTours) {
         stats.toursIgnores++;
         return;
       }
