@@ -1406,6 +1406,16 @@ async function principal() {
       await attendre(enJeu, 30000);
       await renflouer();
       const t = (c, i) => new DataView(c.M.HEAPU8.buffer, c.pointeurTampon(), 40).getInt32(i * 4, true);
+      // Brutus III (chantier 3) : le jeu ne contrôle la route de Rome que si la ville a des habitants. Scénario
+      // déterministe : avant de murer, l'hôte attend que sa ville soit peuplée (jusqu'à 120 s, argent remis à
+      // chaque essai pour que les bots continuent de construire). Le critère n'est retiré que si elle reste vide.
+      const peuplee = () => hote.M.ccall('brutus_reseau_test_entree', 'number', [], []) === 1 && t(hote, 8) > 0;
+      const debutAttente = Date.now();
+      while (!peuplee() && Date.now() - debutAttente < 120000) {
+        await renflouer();
+        await attendre(() => false, 2000);
+      }
+      const attentePopulation = Math.round((Date.now() - debutAttente) / 1000);
       const valide = hote.M.ccall('brutus_reseau_test_entree', 'number', [], []) === 1;
       const [ex, ey, sx, sy, xmin, ymin, xmax, ymax, population, tresor] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => t(hote, i));
       const R = 3;
@@ -1442,7 +1452,7 @@ async function principal() {
       const t1 = hote.tick();
       const continue_ = await attendre(() => hote.tick() > t1 + 500 && enJeu(), 60000);
       const pauseLocale = clients().some((c) => c.moteur.enPause());
-      res.routeRome = { valide, population, tresor, entree: [ex, ey], sortie: [sx, sy], separables, cotes, avant, apres, vu, memesMessages: apres.every((a) => a === apres[0]),
+      res.routeRome = { valide, population, attentePopulation, tresor, entree: [ex, ey], sortie: [sx, sy], separables, cotes, avant, apres, vu, memesMessages: apres.every((a) => a === apres[0]),
         continue: continue_, pauseLocale, divergences: mismatches.filter((m) => !m.attendue).length - reellesAvant };
       dire(`  route de Rome coupée : ${JSON.stringify(res.routeRome)}`);
     }
@@ -1839,6 +1849,7 @@ function rapport(r, erreur) {
   // Chantier 1 : la route de Rome n'est contrôlée par le jeu que si la ville a des habitants. Avec 0 habitant au
   // moment du scénario (selon la croissance des bots), le critère n'est pas vérifiable : montré « non vérifié »,
   // sans faire échouer le test (aucune divergence et partie continue restent exigées par les autres critères).
+  // Chantier 3 : le scénario attend d'abord jusqu'à 120 s que la ville soit peuplée ; ce retrait devient l'exception.
   const nonVerifies = [];
   const retirer = (debut, raison) => {
     for (const nom of Object.keys(criteres)) {
@@ -1849,7 +1860,7 @@ function rapport(r, erreur) {
     }
   };
   if (compl && compl.routeRome && compl.routeRome.population === 0) {
-    retirer('route de Rome', 'ville sans habitants au moment du scénario');
+    retirer('route de Rome', `ville toujours sans habitants après ${compl.routeRome.attentePopulation} s d'attente`);
   }
   // Même chose pour les essais du garde-fou qui n'ont rien trouvé à essayer dans la ville du scénario
   // (aucun entrepôt, aucun animal, aucune ruine) : « non vérifié » plutôt qu'un faux succès ou un faux échec.
