@@ -283,7 +283,7 @@ class Relais {
 
   accepter(c, url) {
     const u = new URL(url);
-    if (u.searchParams.get('version') !== '1') {
+    if (u.searchParams.get('version') !== String(LS.VERSION_PROTOCOLE)) {
       return this.refuser(c, 'version');
     }
     const pseudo = (u.searchParams.get('pseudo') || '').slice(0, 20); // M12 : comme le relais (nettoyage en moins)
@@ -366,7 +366,7 @@ class Relais {
     this.descendre(c, { kind: 'ouvert' });
     this.descendre(c, {
       kind: 'msg',
-      m: JSON.stringify({ type: 'bienvenue', version: 1, code: salon.code, joueur, jeton: salon.jetons[joueur], joueursMax: salon.joueursMax, info: salon.info || '', reconnexion, joueurs: this.etatJoueurs(salon, this.actives(salon)) }),
+      m: JSON.stringify({ type: 'bienvenue', version: LS.VERSION_PROTOCOLE, code: salon.code, joueur, jeton: salon.jetons[joueur], joueursMax: salon.joueursMax, info: salon.info || '', reconnexion, joueurs: this.etatJoueurs(salon, this.actives(salon)) }),
     });
     if (reconnexion) {
       this.stats.retours++;

@@ -56,3 +56,46 @@ test('coupure silencieuse de 3 s : détectée, réparée, aucune divergence', ()
   assert.ok(m.etatsIdentiques, resume(m));
   assert.ok(r.clients[1].lock.stats.coupuresSilencieuses >= 1, 'coupure silencieuse non détectée');
 });
+
+// ---------------------------------------------------------------- tâche 2 : flux numéroté, livré à soi-même
+
+test('flux livré dans le désordre par deux chemins : vitesse et pause au même tick chez tous', () => {
+  // Second chemin bien plus rapide que le relais et désordonné : un TOUR peut y arriver avant la VITESSE
+  // partie juste avant lui par le relais.
+  const r = creerReseau({ joueurs: 2, latenceMs: 200, gigueMs: 150, graine: 11, dupliquer: { latenceMs: 10, gigueMs: 8 } });
+  for (let i = 0; i < 12; i++) {
+    r.avancer(2500);
+    const c = r.clients[i % 2];
+    if (i % 3 === 2) c.moteur.demanderPause();
+    else c.moteur.demanderVitesse(i % 2 ? -1 : 1);
+    r.avancer(1500);
+    if (i % 3 === 2) r.clients[(i + 1) % 2].moteur.demanderPause(); // reprise par l'autre joueur
+  }
+  r.avancer(20000);
+  const m = r.mesures();
+  assert.equal(m.divergences, 0, resume(m));
+  assert.ok(m.etatsIdentiques, resume(m));
+});
+
+test('nos propres tours n\'attendent pas l\'écho du relais', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 0, graine: 6, echoMs: 400 });
+  r.avancer(30000);
+  const m = r.mesures();
+  assert.equal(m.divergences, 0, resume(m));
+  for (const f of m.fractionBloquee) assert.ok(f < 0.01, resume(m));
+});
+
+test('refus de version : message clair pour le joueur', () => {
+  let ecouteur = null;
+  const lock = LS.creerLockstep({
+    moteur: require('./reseau-simule.js').fauxMoteur(0),
+    transport: { ouvrir(url, e) { ecouteur = e; return { envoyer: () => true, fermer() {} }; } },
+    horloge: { maintenant: () => 0 },
+  });
+  lock.creer(2, 'Coop', 'Hote');
+  ecouteur.ouvert();
+  ecouteur.message(JSON.stringify({ type: 'erreur', code: 'version', message: 'Version du protocole différente : recharge la page.' }));
+  const e = lock.etat();
+  assert.match(e.texte, /nouvelle version du jeu est en ligne/);
+  assert.match(e.texte, /rechargez la page/);
+});

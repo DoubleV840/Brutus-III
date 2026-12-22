@@ -5,7 +5,7 @@
 // chargement du Worker (« … is not of type ExportedHandler »). Le module principal ne doit
 // donc exporter que `default` et la classe `Salon`.
 
-export const VERSION_PROTOCOLE = 1;
+export const VERSION_PROTOCOLE = 2; // chantier 2 : flux de jeu numéroté (données des TOUR, VITESSE, EMPREINTE)
 
 // Taille maximale d'un message (binaire ou texte), en octets, en-tête compris.
 export const TAILLE_MAX_MESSAGE = 65536;
@@ -62,7 +62,7 @@ export const FERMETURE = {
 };
 
 export const MESSAGES = {
-  "version": "Version du protocole différente : recharge la page.",
+  "version": "Une nouvelle version du jeu est en ligne : rechargez la page.",
   "salon-inconnu": "Aucun salon avec ce code (ou il a été fermé).",
   "salon-plein": "Ce salon est complet.",
   "jeton-invalide": "Jeton de reconnexion inconnu pour ce salon.",

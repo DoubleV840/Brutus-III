@@ -7,6 +7,11 @@
 // chaque client. Chaque trajet (client → relais, relais → client) a sa latence et sa gigue, et garde l'ordre
 // de sa connexion (comme TCP : un message en retard retient les suivants).
 //
+// Options du chantier 2 :
+// - `dupliquer: { latenceMs, gigueMs }` : chaque TOUR, VITESSE, EMPREINTE et PING relayé arrive AUSSI par un second
+//   chemin, sans ordre garanti (préfigure la connexion directe) ;
+// - `echoMs` : délai ajouté à l'écho, par le relais, des messages de l'émetteur lui-même.
+//
 // Latences : `latenceMs` est l'ALLER-RETOUR d'un joueur vers le relais (spec : « 150 ms » veut dire 150 ms
 // pour chaque joueur) ; chaque trajet en prend la moitié. `gigueMs` est l'écart (± gigueMs sur l'aller-retour).
 //
@@ -21,6 +26,7 @@ const TYPE = LS.TYPE;
 const TYPES_POUR_TOUS = new Set([TYPE.TOUR, TYPE.VITESSE, TYPE.EMPREINTE]);
 const TYPES_CONNUS = new Set(Object.values(TYPE));
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const DUPLIQUES = new Set([TYPE.TOUR, TYPE.VITESSE, TYPE.EMPREINTE, TYPE.PING]);
 
 function aleatoire(graine) {
   let a = graine >>> 0;
@@ -75,7 +81,13 @@ function fauxMoteur(joueurLocal) {
     tick: () => m.t,
     vitesse: () => m.vit,
     enPause: () => m.pause,
-    vitesseAppliquer(pct, pause) { m.vit = pct; m.pause = !!pause; },
+    // La vitesse et la pause font partie de l'état (comme dans la vraie sauvegarde) : appliquées à des ticks
+    // différents chez deux joueurs, elles les font diverger.
+    vitesseAppliquer(pct, pause) {
+      if (pct !== m.vit || !!pause !== m.pause) m.h = fnv(fnv(m.h, 0x76697465), pct + (pause ? 100000 : 0));
+      m.vit = pct;
+      m.pause = !!pause;
+    },
     demandeVitesse() { const v = m.dv; m.dv = 0; return v; },
     demandePause() { const v = m.dp; m.dp = 0; return v; },
     sortie() {
@@ -152,6 +164,7 @@ class MiniRelais {
     this.salons = new Map();
     this.bloques = new Map(); // joueur → instant jusqu'auquel une connexion échoue
     this.stats = { binaires: 0, octets: 0, jetes: 0 };
+    this.bis = []; // second chemin (option dupliquer) : { cible, due, m }, sans ordre
   }
 
   delai(c) {
@@ -217,6 +230,14 @@ class MiniRelais {
         else if (item.kind === 'ferme') c.ecouteur.ferme(item.code);
         else if (item.kind === 'erreur') c.ecouteur.erreur();
       }
+    }
+    if (this.bis.length) {
+      const restants = [];
+      for (const b of this.bis) {
+        if (b.due > t) restants.push(b);
+        else if (b.cible.actif && !b.cible.fermeRelais && !b.cible.noir) b.cible.ecouteur.message(b.m);
+      }
+      this.bis = restants;
     }
     if (t % 1000 === 0) {
       this.conns = this.conns.filter((c) => !((c.fermeClient || c.fermeRelais) && !c.montant.length && !c.descendant.length));
@@ -326,9 +347,20 @@ class MiniRelais {
     this.stats.binaires++;
     this.stats.octets += octets.length;
     octets[1] = c.joueur;
+    const o = this.r.options;
     for (const cible of this.actives(c.salon)) {
       if (dest === 255 || (dest === 254 && cible !== c) || dest === cible.joueur) {
-        this.descendre(cible, { kind: 'msg', m: new Uint8Array(octets) });
+        const item = { kind: 'msg', m: new Uint8Array(octets) };
+        if (cible === c && o.echoMs) {
+          // Écho en retard, sans retenir le reste du flux (hors de la file ordonnée de la connexion).
+          this.bis.push({ cible, due: this.r.t + this.delai(cible) + o.echoMs, m: item.m });
+        } else {
+          this.descendre(cible, item);
+        }
+        if (o.dupliquer && cible !== c && DUPLIQUES.has(type)) {
+          const d = o.dupliquer;
+          this.bis.push({ cible, due: this.r.t + Math.max(0, this.r.alea.normale(d.latenceMs, d.gigueMs || 0)), m: new Uint8Array(octets) });
+        }
       }
     }
   }
@@ -363,9 +395,10 @@ class MiniRelais {
 
 function creerReseau(options) {
   const o = Object.assign({ joueurs: 2, latenceMs: 0, gigueMs: 0, graine: 1, lockstep: {}, latences: null, direct: null,
-    commandesParSeconde: 1 }, options || {});
+    commandesParSeconde: 1, dupliquer: null, echoMs: 0 }, options || {});
   const r = {
     t: 0,
+    options: o,
     alea: aleatoire(o.graine),
     latencePour(j) {
       return (o.latences && o.latences[j]) || { latenceMs: o.latenceMs, gigueMs: o.gigueMs };

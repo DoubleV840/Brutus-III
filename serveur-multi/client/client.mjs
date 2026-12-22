@@ -1,7 +1,7 @@
 // Brutus III : petit client du relais, pour les tests et la démo (Node 22+ : WebSocket global).
 // Il sert aussi d'implémentation de référence de docs/protocole.md pour le client de M6b.
 
-export const VERSION_PROTOCOLE = 1;
+export const VERSION_PROTOCOLE = 2;
 export const TYPE = {
   TOUR: 0x01,
   VITESSE: 0x02,

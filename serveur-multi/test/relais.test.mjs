@@ -200,7 +200,7 @@ describe("relais Brutus III", () => {
   test("créer puis rejoindre : code, numéros, jetons, annonces", async () => {
     const hote = client(ClientRelais.creer(relais.base));
     const b = await hote.bienvenue();
-    assert.equal(b.version, 1);
+    assert.equal(b.version, 2);
     assert.equal(b.joueur, 0);
     assert.equal(b.joueursMax, 2);
     assert.equal(b.reconnexion, false);
@@ -451,7 +451,7 @@ describe("relais Brutus III", () => {
   });
 
   test("version différente ou absente", async () => {
-    await refusAttendu(client(ClientRelais.creer(relais.base, { version: 2 })), "version", 4000);
+    await refusAttendu(client(ClientRelais.creer(relais.base, { version: 1 })), "version", 4000);
     await refusAttendu(client(ClientRelais.creer(relais.base, { version: null })), "version", 4000);
     const { code } = await salonADeux();
     await refusAttendu(client(ClientRelais.rejoindre(relais.base, code, { version: 0 })), "version", 4000);
@@ -459,13 +459,13 @@ describe("relais Brutus III", () => {
   });
 
   test("origine", async () => {
-    assert.equal(await poignee("/creer?version=1", "http://localhost:8000"), 101);
-    assert.equal(await poignee("/creer?version=1", "http://127.0.0.1:8000"), 101);
-    assert.equal(await poignee("/creer?version=1", "https://brutus.ivwi.fr"), 101);
-    assert.equal(await poignee("/creer?version=1", null), 101);
-    assert.equal(await poignee("/creer?version=1", "https://exemple.com"), 403);
-    assert.equal(await poignee("/creer?version=1", "https://brutus.ivwi.fr.exemple.com"), 403);
-    assert.equal(await poignee("/rejoindre/ABCDEF?version=1", "http://localhost.exemple.com"), 403);
+    assert.equal(await poignee("/creer?version=2", "http://localhost:8000"), 101);
+    assert.equal(await poignee("/creer?version=2", "http://127.0.0.1:8000"), 101);
+    assert.equal(await poignee("/creer?version=2", "https://brutus.ivwi.fr"), 101);
+    assert.equal(await poignee("/creer?version=2", null), 101);
+    assert.equal(await poignee("/creer?version=2", "https://exemple.com"), 403);
+    assert.equal(await poignee("/creer?version=2", "https://brutus.ivwi.fr.exemple.com"), 403);
+    assert.equal(await poignee("/rejoindre/ABCDEF?version=2", "http://localhost.exemple.com"), 403);
   });
 
   test("déconnexion puis reconnexion avec le jeton, à la même place", async () => {

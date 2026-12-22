@@ -18,7 +18,7 @@
 (function (racine) {
   "use strict";
 
-  var VERSION_PROTOCOLE = 1;
+  var VERSION_PROTOCOLE = 2; // chantier 2 : flux de jeu numéroté (TOUR, VITESSE, EMPREINTE)
   // PRET (lobby) : u8 1 prêt / 0 pas prêt, envoyé à tous, hors lockstep.
   var TYPE = { TOUR: 1, VITESSE: 2, EMPREINTE: 3, SAUVEGARDE_DEMANDE: 4, SAUVEGARDE: 5, CHAT: 16, PING: 17, PRESENCE: 18, SIGNAL: 19, PRET: 20 };
   var DEST_TOUS = 255;
@@ -29,6 +29,11 @@
   var MORCEAU = 60000;
   var SAUVEGARDE_MAX = 8 * 1024 * 1024;
   var JOUEURS_MAX = 4;
+  // Chantier 2 (12/2026) : les TOUR, VITESSE et EMPREINTE d'un joueur forment son « flux », numéroté (u32 en tête
+  // des données, remis à 0 à chaque époque). Il peut arriver en double ou dans le désordre (relais et connexion
+  // directe) : chacun l'applique dans l'ordre de l'émetteur, une seule fois.
+  var FLUX_TAMPON_MAX = 64;
+  var MESSAGE_VERSION = "Une nouvelle version du jeu est en ligne : rechargez la page.";
   // Préfixe de la SAUVEGARDE (ajouté par ce client devant les octets de la sauvegarde du moteur) :
   // « BR3S », version, époque, nombre de joueurs attendus, leurs numéros, vitesse (u16), pause (u8).
   var MAGIE = [0x42, 0x52, 0x33, 0x53];
@@ -521,6 +526,9 @@
       coupuresSilencieuses: 0,
       fermetures: 0,
       toursIgnores: 0,
+      doublons: 0, // messages du flux déjà appliqués (écho du relais, second chemin)
+      fluxHorsOrdre: 0, // messages du flux arrivés avant leur tour, gardés en attente
+      fluxPerdus: 0, // tampon d'attente plein : message jeté
       sauvegardesRejetees: 0,
       menusRefuses: 0,
       vitessesCorrigees: 0,
@@ -583,6 +591,9 @@
       derniereNotif: "",
       vitesseCommune: null, // vitesse et pause partagées effectivement appliquées
       rangVitesse: 0, // compteur croissant : ordre d'envoi des VITESSE d'un même joueur
+      fluxEnvoye: 0, // numéro du prochain message de notre flux (chantier 2)
+      fluxAttendu: {}, // joueur -> numéro du prochain message de son flux à appliquer
+      fluxTampon: {}, // joueur -> { numéro: message } arrivés trop tôt
       divergencesRecentes: [], // dates des divergences réparées (fenêtre glissante)
       alerte: "", // divergences à répétition : la partie continue, mais le joueur est prévenu
       alerteCourte: "", // la même, pour l'avertissement dans la ville
@@ -809,6 +820,71 @@
         return false;
       }
       return s.conn.envoyer(encoder(type, tick, donnees, dest, s.epoque));
+    }
+
+    // Chantier 2 : envoie un message de notre flux (TOUR, VITESSE, EMPREINTE) à tout le salon, puis se le livre à
+    // soi-même sans attendre l'écho du relais (qui deviendra un doublon). Faux si l'envoi est refusé : rien n'est
+    // alors livré ni numéroté, l'appelant réessaie plus tard.
+    function envoyerFlux(type, tick, donnees) {
+      var d = new Uint8Array(4 + donnees.length);
+      new DataView(d.buffer).setUint32(0, s.fluxEnvoye >>> 0, true);
+      d.set(donnees, 4);
+      if (!envoyerBin(type, tick, d, DEST_TOUS)) {
+        return false;
+      }
+      s.fluxEnvoye++;
+      livrerFlux({ type: type, joueur: s.joueur, dest: DEST_TOUS, epoque: s.epoque, tick: tick >>> 0, donnees: d });
+      return true;
+    }
+
+    // Un message du flux d'un joueur : appliqué seulement s'il est le suivant attendu de son flux (époque courante) ;
+    // trop tôt, il attend ; déjà vu, il est ignoré. Un message d'une autre époque n'est pas compté comme vu :
+    // son exemplaire du relais, qui suit la sauvegarde, sera appliqué le moment venu.
+    function livrerFlux(m) {
+      if (!s.actif || m.epoque !== s.epoque || m.donnees.length < 4) {
+        stats.toursIgnores++;
+        return;
+      }
+      var j = m.joueur;
+      var n = new DataView(m.donnees.buffer, m.donnees.byteOffset, 4).getUint32(0, true);
+      var attendu = s.fluxAttendu[j] || 0;
+      if (n < attendu) {
+        stats.doublons++;
+        return;
+      }
+      if (n > attendu) {
+        var tampon = s.fluxTampon[j] || (s.fluxTampon[j] = {});
+        if (tampon[n]) {
+          stats.doublons++;
+        } else if (Object.keys(tampon).length >= FLUX_TAMPON_MAX) {
+          stats.fluxPerdus++;
+        } else {
+          stats.fluxHorsOrdre++;
+          tampon[n] = m;
+        }
+        return;
+      }
+      appliquerFlux(m);
+      attendu++;
+      var t = s.fluxTampon[j];
+      while (t && t[attendu]) {
+        var suivant = t[attendu];
+        delete t[attendu];
+        appliquerFlux(suivant);
+        attendu++;
+      }
+      s.fluxAttendu[j] = attendu;
+    }
+
+    function appliquerFlux(m) {
+      var sans = { type: m.type, joueur: m.joueur, dest: m.dest, epoque: m.epoque, tick: m.tick, donnees: m.donnees.subarray(4) };
+      if (m.type === TYPE.TOUR) {
+        surTour(sans);
+      } else if (m.type === TYPE.VITESSE) {
+        surVitesse(sans);
+      } else {
+        surEmpreinte(sans);
+      }
     }
 
     // Envoie une suite de messages ; faux si l'un est refusé (les suivants ne partent pas).
@@ -1089,7 +1165,7 @@
         programmerReconnexion(true);
       } else if (code === "salon-inconnu" || code === "jeton-invalide" || code === "salon-plein" || code === "version" || code === "requete-invalide") {
         s.arret = true;
-        s.erreur = m.message || code;
+        s.erreur = code === "version" ? MESSAGE_VERSION : m.message || code;
         if (code === "salon-inconnu" || code === "jeton-invalide") {
           oublier();
           arreterJeu();
@@ -1123,13 +1199,9 @@
       var m = decoder(octets);
       switch (m.type) {
         case TYPE.TOUR:
-          surTour(m);
-          break;
         case TYPE.VITESSE:
-          surVitesse(m);
-          break;
         case TYPE.EMPREINTE:
-          surEmpreinte(m);
+          livrerFlux(m);
           break;
         case TYPE.SAUVEGARDE_DEMANDE:
           surDemandeSauvegarde(m);
@@ -1641,6 +1713,9 @@
       s.monEmpreinte = {};
       s.details = {};
       s.rangVitesse = 0;
+      s.fluxEnvoye = 0;
+      s.fluxAttendu = {};
+      s.fluxTampon = {};
       // Commandes du moteur de l'époque précédente : abandonnées (elles visaient un état qui n'existe plus).
       moteur.sortie();
       reserve = new Uint8Array(0);
@@ -1776,7 +1851,7 @@
           donnees.set(reserve, 0);
           donnees.set(neuves, reserve.length);
         }
-        if (!envoyerBin(TYPE.TOUR, debutGroupe(s.envoye), donnees, DEST_TOUS)) {
+        if (!envoyerFlux(TYPE.TOUR, debutGroupe(s.envoye), donnees)) {
           reserve = donnees;
           return;
         }
@@ -1811,7 +1886,7 @@
       d[0] = pct & 255;
       d[1] = (pct >> 8) & 255;
       d[2] = pause ? 1 : 0;
-      if (envoyerBin(TYPE.VITESSE, effet, d, DEST_TOUS)) {
+      if (envoyerFlux(TYPE.VITESSE, effet, d)) {
         s.projete = { pct: pct, pause: pause };
       }
     }
@@ -1918,7 +1993,7 @@
         }
       }
       stats.empreintesEnvoyees++;
-      envoyerBin(TYPE.EMPREINTE, tick, e, DEST_TOUS);
+      envoyerFlux(TYPE.EMPREINTE, tick, e);
       comparer(tick); // l'invité peut avoir été plus rapide : son empreinte attend déjà
       nettoyerEmpreintes(tick);
     }
