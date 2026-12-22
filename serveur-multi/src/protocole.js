@@ -98,6 +98,11 @@ export function codeValide(code) {
 export const RAPPORT_TAILLE_MAX = 65536;
 export const RAPPORTS_PAR_SALON = 5;
 export const RAPPORT_DUREE_S = 2592000;
+// Chantier 3 (12/2026) : quota global de rapports par jour (UTC), tous salons confondus. L'offre gratuite de KV
+// permet 1 000 écritures par jour : un abus (beaucoup de salons créés) ne peut pas l'épuiser. Le compte est tenu
+// par une instance spéciale du Durable Object, dont le nom n'est jamais un code de salon valide.
+export const RAPPORTS_PAR_JOUR = 200;
+export const NOM_QUOTA_RAPPORTS = "~quota-rapports";
 export const MOTIFS_RAPPORT = new Set(["divergences", "recuperation-abandonnee", "signalement"]);
 
 export function rapportValide(objet) {

@@ -238,7 +238,7 @@ Quand quelque chose se passe mal, la page envoie au relais le journal de son cli
 
 **Quand** : automatiquement après des divergences à répétition (3 en 10 minutes) ou une récupération abandonnée, un par motif et par partie, chez l'hôte comme chez l'invité (l'hôte marque la resynchronisation pour divergence : bit 1 de l'octet de pause de la charge ; l'invité compte ces resynchronisations et joint son détail par morceau) ; et quand le joueur clique « Signaler un problème » dans la fenêtre Multijoueur (en partie).
 
-**Requête** : `POST /rapport`, corps JSON envoyé avec `content-type: text/plain` (pas de demande préalable CORS). Origine contrôlée comme pour les salons (`origineAcceptee`). Objet :
+**Requête** : `POST /rapport`, corps JSON envoyé avec `content-type: text/plain` (pas de demande préalable CORS). Origine contrôlée comme pour les salons (`origineAcceptee`), mais **exigée** (chantier 3 : sans en-tête `Origin`, 403 ; un navigateur l'envoie toujours sur un POST vers un autre site). Objet :
 
 | Champ | Contenu |
 |---|---|
@@ -250,7 +250,9 @@ Quand quelque chose se passe mal, la page envoie au relais le journal de son cli
 
 Le client garde le rapport sous 60 000 octets (il retire les lignes les plus anciennes).
 
-**Réponses** : 204 rangé ; 400 JSON ou champ invalide (`rapportValide`) ; 403 origine refusée ; 405 autre méthode que POST ; 413 plus de 65 536 octets ; 429 déjà 5 rapports pour ce salon ; 503 liaison KV `RAPPORTS` absente (relais local ou KV pas encore créé).
+**Réponses** : 204 rangé ; 400 JSON ou champ invalide (`rapportValide`) ; 403 origine absente ou refusée ; 404 salon inconnu (jamais créé ou déjà fermé) ; 405 autre méthode que POST ; 413 plus de 65 536 octets (le corps est lu avec ce plafond, même sans `content-length`) ; 429 déjà 5 rapports pour ce salon, ou 200 rapports aujourd'hui pour tout le relais ; 503 liaison KV `RAPPORTS` absente (relais local ou KV pas encore créé), ou panne de KV ou du salon. Toutes les réponses (sauf 403) portent `access-control-allow-origin` et `Vary: Origin`.
+
+**Quotas** (chantier 3) : le salon compte lui-même ses rapports (champ `rapports` de son état, action interne `rapport` du Durable Object) ; un salon qui n'existe pas répond 404. Un quota global de `RAPPORTS_PAR_JOUR` (200) par jour UTC est tenu par une instance spéciale du Durable Object, nommée `~quota-rapports` (jamais un code de salon valide, action interne `quota-rapport`). L'offre gratuite de KV permet 1 000 écritures par jour : même un abus ne l'épuise pas. `RAPPORTS.list` n'est plus utilisé.
 
 **Rangement** : clé `r:<code>:<date ISO>:<8 chiffres hexadécimaux au hasard>`, gardée 30 jours (`RAPPORT_DUREE_S`). Constantes dans `src/protocole.js`. Le joueur voit le résultat : dans l'alerte (« Envoi du rapport… », puis « Un rapport a été envoyé automatiquement. » ou « Le rapport n'a pas pu être envoyé. » ; envoi abandonné après 15 s) et sur le bouton (« Merci, rapport envoyé » ou « Envoi impossible »).
 
