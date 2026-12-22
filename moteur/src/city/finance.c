@@ -401,6 +401,13 @@ static void pay_monthly_building_levies(void)
 
 static void activate_monthly_tourism(void)
 {
+    // Brutus III (chantier 1, 12/2026) : on compte les lieux de ce mois-ci. Le compteur n'était jamais remis à
+    // zéro : il comptait tous les mois joués depuis le lancement du moteur (non sauvegardé), si bien qu'une page
+    // rechargée décidait autrement des lieux comptés pour le tourisme (divergence), et qu'en solo tous finissaient
+    // désactivés au fil des mois.
+    for (int i = 0; i < (int) ARRAY_SIZE(tourism_modifiers); i++) {
+        tourism_modifiers[i].count = 0;
+    }
     for (int i = 0; i < (int) ARRAY_SIZE(tourism_modifiers); i++) {
         building_type type = tourism_modifiers[i].type;
         for (building *b = building_first_of_type(type); b; b = b->next_of_type) {

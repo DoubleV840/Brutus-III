@@ -18,6 +18,8 @@
 #include "building/construction.h"
 #include "building/construction_clear.h"
 #include "building/rotation.h"
+#include "city/data_private.h"
+#include "city/finance.h"
 #include "map/building.h"
 #include "building/variant.h"
 #include "figure/action.h"
@@ -346,6 +348,49 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void)
         }
     }
     return (essais << 16) | fautifs;
+}
+
+static int test_mois_lieux;
+
+BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_test_mois(const char *chemin)
+{
+    // Chantier 1 (12/2026) : charge la partie, joue un changement de mois (taxes, tourisme…) et rend l'empreinte
+    // repliée sur 32 bits. Le test la compare entre un moteur qui tourne depuis longtemps et un moteur neuf (page
+    // rechargée) : le résultat ne doit dépendre que de la partie.
+    if (!brutus_reseau_charger(chemin)) {
+        return 0;
+    }
+    brutus_simulation_debut();
+    // Ville de 2 000 habitants et lieux de spectacle mis en service avec au moins un employé : un ou deux lieux par
+    // type comptent alors pour le tourisme (couverture 500 à 1 000), les suivants non.
+    city_data.population.population = 2000;
+    for (unsigned int i = 1; i < building_count(); i++) {
+        building *b = building_get(i);
+        if (b->state != BUILDING_STATE_UNUSED && (b->type == BUILDING_TAVERN ||
+            b->type == BUILDING_THEATER || b->type == BUILDING_AMPHITHEATER || b->type == BUILDING_ARENA)) {
+            b->state = BUILDING_STATE_IN_USE;
+            if (!b->num_workers) {
+                b->num_workers = 1;
+            }
+        }
+    }
+    city_finance_handle_month_change();
+    test_mois_lieux = 0;
+    for (unsigned int i = 1; i < building_count(); i++) {
+        building *b = building_get(i);
+        if (b->is_tourism_venue && b->state == BUILDING_STATE_IN_USE && b->num_workers) {
+            test_mois_lieux += b->tourism_disabled ? 1 : 256; // désactivés en bas, actifs au-dessus
+        }
+    }
+    brutus_simulation_fin();
+    uint64_t h = brutus_empreinte_partie();
+    return (uint32_t) (h ^ (h >> 32));
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_lieux_tourisme(void)
+{
+    // Lieux de spectacle du dernier brutus_reseau_test_mois : actifs × 256 + désactivés pour le tourisme
+    return test_mois_lieux;
 }
 
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_bouton_reparer(void)

@@ -91,6 +91,12 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void);
 /** Tests : fantôme de bâtiment sur chaque mouton ou zèbre au repos, sans changer la partie ; (essais << 16) | fautifs. */
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void);
 
+/** Tests : charge la partie, joue un changement de mois, rend l'empreinte repliée (moteur ancien contre moteur neuf). */
+BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_test_mois(const char *chemin);
+
+/** Tests : lieux de spectacle comptés pour le tourisme au dernier changement de mois. */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_lieux_tourisme(void);
+
 /** Tests : bouton « Réparer » de la fiche d'une ruine, hors simulation : (ruines << 16) | clics fautifs. */
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_bouton_reparer(void);
 
