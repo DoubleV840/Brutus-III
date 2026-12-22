@@ -5,7 +5,7 @@ Chaque joueur a besoin de **son ordinateur** et de **sa propre copie de Caesar I
 
 ## 1. Installer l'application
 
-**Sur Mac**
+**Sur Mac** (avec une puce Apple : M1 ou plus récent ; un Mac Intel ne peut pas l'ouvrir)
 
 1. Ouvrir le fichier `Brutus-III-…-mac-arm64.zip` : il donne **Brutus III**. Le glisser dans **Applications**.
 2. Premier lancement : le Mac dit qu'il ne peut pas vérifier le développeur. C'est normal (l'application n'est pas
@@ -66,7 +66,8 @@ paramètres** → cocher **Privé** et **Public** sur la ligne Brutus III.
   quitte l'application, la partie s'arrête pour tous.
 - Garder la fenêtre du jeu visible : une fenêtre réduite ralentit tout le monde.
 - **En ligne** (avec internet, entre joueurs éloignés) reste disponible dans le même menu, avec le bouton
-  **En ligne**.
+  **En ligne**. On peut y jouer avec un ami qui passe par le site, si vous avez la même version du jeu ; sinon,
+  le salon dit qui doit mettre à jour.
 - Les sauvegardes de l'application sont rangées à part (sur Mac : menu **Fichier** → **Ouvrir le dossier des
   sauvegardes**). Le dossier Caesar III n'est jamais modifié.
 - Quand une nouvelle version est publiée, un bandeau en haut à droite le dit, avec un lien pour la télécharger.
