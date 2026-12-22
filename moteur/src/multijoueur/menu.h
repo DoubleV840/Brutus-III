@@ -38,7 +38,9 @@ typedef enum {
     BRUTUS_MENU_EXPULSER,  // paramètre : le joueur
     BRUTUS_MENU_VOIR,      // paramètre : la case (grid offset) d'un signal
     BRUTUS_MENU_PRET,      // lobby : paramètre 1 prêt, 0 plus prêt
-    BRUTUS_MENU_SIGNALER   // chantier 1 : « Signaler un problème » (rapport de partie)
+    BRUTUS_MENU_SIGNALER,  // chantier 1 : « Signaler un problème » (rapport de partie)
+    BRUTUS_MENU_RESEAU,    // chantier 4 : paramètre 0 « En ligne », 1 « En local » (application pour ordinateur)
+    BRUTUS_MENU_REJOINDRE_PARTIE // chantier 4 : paramètre : indice de la partie trouvée sur le réseau
 } brutus_menu_action_type;
 
 // ---- poussé par la page (JS)
@@ -72,6 +74,18 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_joueur_pret(int numero, int pret);
 BRUTUS_RESEAU_EXPORT void brutus_menu_lobby(int lobby, int moi_pret);
 /** Ajoute une ligne de chat (identifiant croissant ; signal = case ou -1). Vide le chat si id = 0. */
 BRUTUS_RESEAU_EXPORT void brutus_menu_chat(int id, int joueur, const char *texte, int signal);
+
+/**
+ * Chantier 4 (application pour ordinateur seulement) : le choix « En ligne » / « En local » est proposé (1) ou non
+ * (0, sur le site). En local, la page crée la partie sur le relais de l'hôte et cherche les parties du réseau.
+ */
+BRUTUS_RESEAU_EXPORT void brutus_menu_local_disponible(int oui);
+/** Chantier 4 : choix retenu par la page au démarrage (1 « En local », 0 « En ligne »). */
+BRUTUS_RESEAU_EXPORT void brutus_menu_reseau_definir(int local);
+/** Chantier 4 : vide la liste des parties trouvées sur le réseau. */
+BRUTUS_RESEAU_EXPORT void brutus_menu_parties_vider(void);
+/** Chantier 4 : partie trouvée sur le réseau (indice 0 ou 1), libellé UTF-8 (« Partie de …, sur ce réseau »). */
+BRUTUS_RESEAU_EXPORT void brutus_menu_partie(int indice, const char *libelle);
 
 // ---- lu par la page (JS)
 
