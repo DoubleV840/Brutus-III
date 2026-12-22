@@ -2,6 +2,7 @@
 // l'application sur cet ordinateur (profils « essai-hote » et « essai-invite », même dossier Caesar III).
 //
 //   cd application && node outils/construire.mjs && node outils/essai-bout-en-bout.mjs [dossier-du-jeu]
+//   BRUTUS_EXECUTABLE="dist/mac-arm64/Brutus III.app/Contents/MacOS/Brutus III" node outils/essai-bout-en-bout.mjs
 //
 // L'hôte ouvre le menu Multijoueur, choisit « En local » et crée une partie Coop ; l'invité choisit « En local »,
 // voit « Partie de <pseudo>, sur ce réseau » et clique dessus ; les deux se disent prêts et la partie avance
@@ -44,7 +45,12 @@ function preparerProfil(nom) {
 
 async function lancer(nom) {
   preparerProfil(nom);
-  const app = await _electron.launch({ executablePath: require("electron"), args: [APP, "--profil=" + nom], cwd: APP, env: { ...process.env } });
+  // BRUTUS_EXECUTABLE : essayer l'application emballée (ex. « dist/mac-arm64/Brutus III.app/Contents/MacOS/Brutus III »).
+  const emballee = process.env.BRUTUS_EXECUTABLE;
+  const app = await _electron.launch({
+    executablePath: emballee ? path.resolve(emballee) : require("electron"),
+    args: emballee ? ["--profil=" + nom] : [APP, "--profil=" + nom], cwd: APP, env: { ...process.env },
+  });
   app.process().stdout.on("data", (d) => { if (process.env.BRUTUS_JOURNAL) process.stdout.write(`[${nom}] ` + d); });
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 }).catch(() => {});
