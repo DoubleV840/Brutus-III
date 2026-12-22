@@ -10,12 +10,12 @@ import http from "node:http";
 import path from "node:path";
 import { WebSocketServer } from "ws";
 
+import { PORT_LOCAL } from "../reseau/code-local.js";
 import { brancher, creerEspaceSalons, creerKvFichiers, Response } from "./runtime-cloudflare.js";
 
 const GENERE = path.resolve(import.meta.dirname, "..", "..", "genere", "serveur-multi");
 
 /** Ports essayés par l'hôte, dans l'ordre (le code court en garde l'indice, de 0 à 7). */
-export const PORT_LOCAL = 47800;
 export const PORTS_LOCAUX = Array.from({ length: 8 }, (_, i) => PORT_LOCAL + i);
 const CORPS_MAX = 1 << 20;
 
