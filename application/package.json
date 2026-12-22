@@ -1,0 +1,29 @@
+{
+  "name": "brutus-iii",
+  "productName": "Brutus III",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Brutus III pour ordinateur : la page du jeu, le dossier Caesar III de l'ordinateur et le multijoueur « En local »",
+  "license": "AGPL-3.0-or-later",
+  "author": "Brutus III",
+  "homepage": "https://github.com/DoubleV840/Brutus-III",
+  "type": "module",
+  "main": "src/principal.js",
+  "scripts": {
+    "construire": "node outils/construire.mjs",
+    "pretest": "node outils/construire.mjs --sans-page",
+    "test": "node --test --test-timeout=60000 test/",
+    "test:sans-port": "node --test --test-timeout=60000 --test-skip-pattern=\"^port :\" test/",
+    "demarrer": "node outils/construire.mjs && electron .",
+    "emballer:mac": "node outils/construire.mjs && electron-builder --mac && node outils/verifier-paquet.mjs",
+    "emballer:win": "node outils/construire.mjs && electron-builder --win && node outils/verifier-paquet.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1"
+  }
+}
