@@ -36,6 +36,7 @@ cd "$RACINE"
 
 PRODUCTION=""
 VERSUS=""
+INTERFACE=""
 JOUEURS=2
 POSITIONNELS=()
 for ARG in "$@"; do
@@ -45,6 +46,8 @@ for ARG in "$@"; do
     PRODUCTION="--constantes-production"
   elif [ "$ARG" = "--versus" ]; then
     VERSUS="--versus"
+  elif [ "$ARG" = "--interface" ]; then
+    INTERFACE="--interface"
   else
     POSITIONNELS+=("$ARG")
   fi
@@ -63,7 +66,7 @@ export EM_CACHE="$RACINE/.emcache"
 RELAIS="${BRUTUS_RELAIS:-}"
 VITESSE="${BRUTUS_VITESSE:-500}"
 RAPPORT_FICHIER="$SORTIE/rapport-memoire.txt"
-EXTRA="$PRODUCTION $VERSUS"
+EXTRA="$PRODUCTION $VERSUS $INTERFACE"
 if [ -n "$RELAIS" ]; then
   RAPPORT_FICHIER="$SORTIE/rapport-relais.txt"
   EXTRA="$EXTRA --relais $RELAIS --vitesse $VITESSE"
@@ -74,6 +77,9 @@ fi
 if [ -n "$VERSUS" ]; then
   RAPPORT_FICHIER="${RAPPORT_FICHIER%.txt}-versus.txt"
   JOUEURS=2
+fi
+if [ -n "$INTERFACE" ]; then
+  RAPPORT_FICHIER="${RAPPORT_FICHIER%.txt}-interface.txt"
 fi
 if [ "$JOUEURS" -gt 2 ]; then
   RAPPORT_FICHIER="${RAPPORT_FICHIER%.txt}-coop$JOUEURS.txt"

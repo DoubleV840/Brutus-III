@@ -53,4 +53,33 @@ describe("protocole (sans port)", () => {
       assert.ok(!protocole.codeValide(c), c);
     }
   });
+  // Chantier 1 (12/2026) : rapports de partie (POST /rapport, rangés dans KV).
+  test("rapport de partie : un bon rapport est accepté", () => {
+    const r = { code: "K7MPQ2", version: "abc123", motif: "divergences", lignes: ["0.0 s divergence au tick 250"] };
+    assert.deepEqual(protocole.rapportValide(r), { ok: true });
+    assert.equal(protocole.RAPPORT_TAILLE_MAX, 65536);
+    assert.equal(protocole.RAPPORTS_PAR_SALON, 5);
+    assert.equal(protocole.RAPPORT_DUREE_S, 2592000);
+    for (const motif of ["recuperation-abandonnee", "signalement"]) {
+      assert.equal(protocole.rapportValide({ ...r, motif }).ok, true, motif);
+    }
+  });
+
+  test("rapport de partie : code, motif, lignes ou taille invalides refusés", () => {
+    const r = { code: "K7MPQ2", version: "abc123", motif: "divergences", lignes: [] };
+    for (const [nom, mauvais] of [
+      ["code invalide", { ...r, code: "K7MPQ" }],
+      ["code absent", { ...r, code: undefined }],
+      ["motif inconnu", { ...r, motif: "autre" }],
+      ["version absente", { ...r, version: 3 }],
+      ["lignes pas un tableau", { ...r, lignes: "x" }],
+      ["ligne pas une chaîne", { ...r, lignes: [1] }],
+      ["trop gros", { ...r, lignes: ["x".repeat(protocole.RAPPORT_TAILLE_MAX)] }],
+      ["pas un objet", null],
+    ]) {
+      const v = protocole.rapportValide(mauvais);
+      assert.equal(v.ok, false, nom);
+      assert.equal(typeof v.erreur, "string", nom);
+    }
+  });
 });

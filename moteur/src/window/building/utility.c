@@ -17,6 +17,7 @@
 #include "graphics/text.h"
 #include "graphics/window.h"
 #include "map/building.h"
+#include "map/grid.h"
 #include "map/water_supply.h"
 #include "translation/translation.h"
 #include "window/building_info.h"
@@ -274,9 +275,19 @@ void window_building_draw_burning_ruin(building_info_context *c)
         BLOCK_SIZE * (c->width_blocks - 4), FONT_NORMAL_BLACK);
 }
 
+void window_building_rubble_reparer(int grid_offset)
+{
+    // Brutus III (chantier 1, 12/2026) : la réparation passe par la file de commandes (reparer-confirme sur la
+    // case de la ruine), comme la confirmation de l'outil « réparer ». Avant, le clic réparait tout de suite chez
+    // le seul joueur qui cliquait (divergence). En solo, la commande s'applique à l'image suivante.
+    int x = map_grid_offset_to_x(grid_offset);
+    int y = map_grid_offset_to_y(grid_offset);
+    brutus_commande_4(BRUTUS_CMD_REPARER_CONFIRME, x, y, x, y);
+}
+
 static void trigger_building_repair(complex_button *button)
 {
-    building_repair_at(button->parameters[0]);
+    window_building_rubble_reparer(button->parameters[0]);
     window_invalidate();
     window_go_back();
 }

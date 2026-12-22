@@ -60,6 +60,16 @@ const EMPREINTE_GROUPES = Number(opt('--empreinte-groupes', PROD ? '50' : '10'))
 // M12 : l'hôte crée la partie en Versus (menu Multijoueur : mode Versus, combat activé, durée DUREE_VERSUS mois) ;
 // chaque joueur joue sa ville ; à la fin, fin de partie et récap identiques chez les deux.
 const VERSUS = args.includes('--versus');
+// Chantier 1 (12/2026) : chaque client fait aussi agir l'interface entre deux ticks, comme un humain (fenêtres,
+// fiches, glissers, sur SA ville vue), entourée d'un garde-fou : l'empreinte de la partie ne doit pas changer
+// hors simulation (brutus_reseau_interface_test). Toute écriture fautive est comptée et détaillée par morceau.
+const INTERFACE = args.includes('--interface');
+let ecrituresHorsSimulation = 0;
+// Chantier 1 : empreintes qui changent quand on salit la mémoire libre (octets jamais écrits dans la sauvegarde) :
+// chez deux joueurs, ces octets diffèrent et font croire à une divergence.
+let empreintesInstables = 0;
+let empreintesStabiliteVerifiees = 0;
+const tousLesClients = [];
 // Coop jusqu'à 4 : nombre de joueurs du salon (2 par défaut ; le Versus reste à 2). À 3 ou 4, l'hôte crée le salon
 // comme le menu Multijoueur (mode Coop, « Places »), le 3e joueur (et le 4e) arrive pendant la partie, et le scénario
 // ajoute ses coupures, une resynchronisation qu'il demande, des coupures simultanées et le rechargement de sa page.
@@ -604,7 +614,7 @@ function noterEmpreinte(tick, joueur, h, epoque) {
     e.signale = true;
     const attendue = panne !== null && panne.epoque === epoque && tick >= panne.tick;
     mismatches.push({ epoque, tick, attendue, valeurs: { ...e } });
-    if (VERSUS && !attendue) ecrireBruts(tick);
+    if (!attendue) ecrireBruts(tick);
     ecrire(`DIVERGENCE ${attendue ? 'attendue (panne injectée)' : 'RÉELLE'} : époque ${epoque}, tick ${tick} : ${JSON.stringify(e)}`);
   }
 }
@@ -620,6 +630,7 @@ class Client {
     this.injectees = 0;
     this.phases = {};
     this.types = {};
+    tousLesClients.push(this);
   }
 
   async demarrer(extraLock) {
@@ -633,8 +644,9 @@ class Client {
     this.sortie = sortie;
     this.moteur = LS.moteurEmscripten(M);
     const nom = this.nom;
-    if (VERSUS) {
+    {
       // M12 (diagnostic) : état brut gardé pour les dernières empreintes, comparé octet par octet si divergence
+      // (Versus et Coop)
       const empreinte = this.moteur.empreinte;
       const ticks = [];
       this.moteur.empreinte = () => {
@@ -648,6 +660,18 @@ class Client {
         return h;
       };
       clientsBruts[this.joueurAttendu] = this;
+    }
+    {
+      // Chantier 1 : à chaque empreinte, on vérifie d'abord qu'elle ne dépend pas de la mémoire libre.
+      const empreinte = this.moteur.empreinte;
+      this.moteur.empreinte = () => {
+        empreintesStabiliteVerifiees++;
+        if (!M.ccall('brutus_reseau_test_empreinte_stable', 'number', [], [])) {
+          empreintesInstables++;
+          ecrire(`[${nom}] EMPREINTE INSTABLE (mémoire non initialisée) au tick ${M.ccall('brutus_reseau_tick', 'number', [], [])}`);
+        }
+        return empreinte();
+      };
     }
     this.lock = LS.creerLockstep(parametresLockstep(nom, {
       moteur: this.moteur,
@@ -716,6 +740,58 @@ class Client {
       }
     }
     this.lock.pomper();
+    if (INTERFACE && s.actif && this.lock.etat().phase === 'jeu') {
+      this.garde();
+    }
+  }
+
+  // Chantier 1 : l'interface agit (ville vue active), puis l'empreinte est comparée à celle d'avant.
+  garde() {
+    this.image = (this.image || 0) + 1;
+    const ok = this.M.ccall('brutus_reseau_interface_test', 'number', ['number'], [this.image]);
+    if (ok) {
+      return;
+    }
+    ecrituresHorsSimulation++;
+    const lire = (f) => { try { return this.M.FS.readFile(f, { encoding: 'utf8' }).split('\n'); } catch (e) { return []; } };
+    const avant = lire('/tmp/brutus-garde-avant.txt');
+    const apres = lire('/tmp/brutus-garde-apres.txt');
+    const diff = apres.filter((l, i) => l !== avant[i]).slice(0, 12);
+    ecrire(`ÉCRITURE HORS SIMULATION [${this.nom}] image ${this.image}, tick ${this.tick()} : ${diff.join(' | ')}`);
+    // Octets changés, morceau par morceau (contenu brut : numéro, taille, octets)
+    const morceaux = (f) => {
+      const m = {};
+      let o;
+      try { o = this.M.FS.readFile(f); } catch (e) { return m; }
+      const dv = new DataView(o.buffer, o.byteOffset, o.byteLength);
+      for (let p = 0; p + 8 <= o.length;) {
+        const i = dv.getInt32(p, true), t = dv.getUint32(p + 4, true);
+        m[i] = o.subarray(p + 8, p + 8 + t);
+        p += 8 + t;
+      }
+      return m;
+    };
+    const a = morceaux('/tmp/brutus-garde-avant.txt.bin');
+    const b = morceaux('/tmp/brutus-garde-apres.txt.bin');
+    for (const i of Object.keys(b)) {
+      const x = a[i] || new Uint8Array(0), y = b[i];
+      const ecarts = [];
+      for (let k = 0; k < Math.max(x.length, y.length) && ecarts.length < 16; k++) {
+        if (x[k] !== y[k]) ecarts.push(`${k}:${x[k]}→${y[k]}`);
+      }
+      if (!ecarts.length) continue;
+      ecrire(`  morceau ${i} (taille ${y.length}) : octets ${ecarts.join(' ')}`);
+      // Tableau d'enregistrements (bâtiments, personnages…) : taille d'un enregistrement en tête (i32)
+      const r = y.length >= 4 ? new DataView(y.buffer, y.byteOffset, 4).getInt32(0, true) : 0;
+      if (r > 0 && (y.length - 4) % r === 0) {
+        const k = Number(ecarts[0].split(':')[0]);
+        const n = Math.floor((k - 4) / r), d = 4 + n * r;
+        const v = new DataView(y.buffer, y.byteOffset + d, r);
+        const fiche = this.M.ccall('brutus_reseau_test_derniere_fiche', 'number', [], []);
+        ecrire(`    enregistrement ${n} (taille ${r}), octet ${(k - 4) % r} : état ${y[d]}, type ${v.getInt16(10, true)}, ` +
+          `case ${v.getInt16(8, true)} ; fiche ouverte : bâtiment ${fiche}`);
+      }
+    }
   }
 
   tick() { return this.moteur.tick(); }
@@ -1443,6 +1519,18 @@ async function principal() {
       const h = clients().map((c) => Buffer.from(c.moteur.empreinte()).toString('hex'));
       const [a, b] = h;
       direct = { comparees: true, tick: hote.tick(), a, b, toutes: h, identiques: h.every((x) => x === a) };
+      // Chantier 1 : fiches des entrepôts et greniers de sa ville, chez chacun (l'état est remis après chaque fiche)
+      direct.fiches = clients().map((c) => {
+        const r = c.M.ccall('brutus_reseau_test_fiches_stockage', 'number', [], []);
+        return { ouvertes: r >>> 16, fautives: r & 0xffff };
+      });
+      dire(`  fiches d'entrepôts et de greniers : ${JSON.stringify(direct.fiches)}`);
+      // Chantier 1 : fantôme d'un bâtiment sur les moutons et zèbres au repos (l'animal est poussé à côté)
+      direct.troupeaux = clients().map((c) => {
+        const r = c.M.ccall('brutus_reseau_test_troupeaux', 'number', [], []);
+        return { essais: r >>> 16, fautifs: r & 0xffff };
+      });
+      dire(`  fantôme sur les troupeaux : ${JSON.stringify(direct.troupeaux)}`);
       if (JOUEURS > 2) {
         // Ce que fait la page : le salon (numéros, pseudos) va au moteur ; chacun doit voir tous les autres
         // avec leur pseudo (brutus_menu_nom), connectés, et la ligne d'information de l'hôte.
@@ -1470,6 +1558,42 @@ async function principal() {
       }
       break;
     }
+  }
+  // Chantier 1 : réparation d'une ruine selon le type choisi par le joueur local (en dernier : recharge la partie).
+  if (direct.comparees) {
+    // Changement de mois : même résultat dans un moteur qui tourne depuis le début et dans un moteur neuf (page
+    // rechargée), à partir de la même partie (avant le correctif, le tourisme comptait les mois déjà joués).
+    {
+      const c0 = clients()[0];
+      const chemin = '/tmp/brutus-test-mois.svx';
+      c0.M.ccall('brutus_reseau_sauvegarder', 'number', ['string'], [chemin]);
+      const octets = c0.M.FS.readFile(chemin);
+      // Le moteur ancien a déjà joué des mois avec ces lieux : 12 changements de mois, chacun sur la même partie
+      // rechargée ; le dernier doit donner la même chose que le premier changement de mois d'un moteur neuf.
+      let ancien = 0;
+      for (let k = 0; k < 12; k++) {
+        ancien = c0.M.ccall('brutus_reseau_test_mois', 'number', ['string'], [chemin]) >>> 0;
+      }
+      const lieux = c0.M.ccall('brutus_reseau_test_lieux_tourisme', 'number', [], []);
+      const neuf = await BrutusModule({ arguments: ['--reseau', '/hote' + DEPART, '/hote' + JEU], print: () => {}, printErr: () => {} });
+      neuf.FS.writeFile(chemin, octets);
+      const hNeuf = neuf.ccall('brutus_reseau_test_mois', 'number', ['string'], [chemin]) >>> 0;
+      const lieuxNeuf = neuf.ccall('brutus_reseau_test_lieux_tourisme', 'number', [], []);
+      dire(`  lieux (actifs*256 + désactivés) : ancien ${lieux}, neuf ${lieuxNeuf}`);
+      c0.M.ccall('brutus_reseau_charger', 'number', ['string'], [chemin]);
+      direct.tourisme = [{ lieux, fautif: ancien !== hNeuf ? 1 : 0, ancien, neuf: hNeuf }];
+      dire(`  changement de mois, moteur ancien contre moteur neuf : ${JSON.stringify(direct.tourisme)}`);
+    }
+    direct.boutonReparer = clients().map((c) => {
+      const r = c.M.ccall('brutus_reseau_test_bouton_reparer', 'number', [], []);
+      return { essais: r >>> 16, fautifs: r & 0xffff };
+    });
+    dire(`  bouton « Réparer » des ruines : ${JSON.stringify(direct.boutonReparer)}`);
+    direct.reparations = clients().map((c) => {
+      const r = c.M.ccall('brutus_reseau_test_reparations', 'number', [], []);
+      return { ruines: (r >>> 16) & 0xf, colonne: r >>> 20, reussies: (r >>> 8) & 0xff, fautives: r & 0xff };
+    });
+    dire(`  réparations selon le type local : ${JSON.stringify(direct.reparations)}`);
   }
   return { hote, invite, autres, evenements, faits, attenteVue, tick0, cible, direct, rechargeFaite, rechargeTrois, it, compl, premierInvite };
 }
@@ -1628,6 +1752,11 @@ function rapport(r, erreur) {
     'lobby : la partie attend que tous les joueurs soient prêts': !!(lobbyVu.arrivee && lobbyVu.hotePret),
     'zéro divergence réelle': !!r && reelles.length === 0,
     'comparaison finale identique': !!(direct.comparees && direct.identiques),
+    'changement de mois (tourisme) : même résultat dans un moteur neuf (page rechargée)': !!(direct.tourisme && direct.tourisme.every((t) => t.fautif === 0)),
+    'bouton « Réparer » d\'une ruine : la partie ne change pas hors simulation (commande)': !!(direct.boutonReparer && direct.boutonReparer.every((r) => r.fautifs === 0)),
+    'réparation d\'une ruine : même résultat quel que soit le bâtiment choisi par le joueur': !!(direct.reparations && direct.reparations.every((r) => r.fautives === 0)),
+    'fantôme sur les troupeaux : la partie ne change pas': !!(direct.troupeaux && direct.troupeaux.every((t) => t.fautifs === 0)),
+    'fiches d\'entrepôts et de greniers : la partie ne change pas (accès à la route)': !!(direct.fiches && direct.fiches.every((f) => f.fautives === 0)),
     'tous les événements faits': evenements.every((e) => e.fait),
     'panne détectée par le test': attendues.length >= 1,
     'panne détectée une fois par l\'hôte': !!panne && !!r && divergencesHote() === 1,
@@ -1655,16 +1784,47 @@ function rapport(r, erreur) {
     'arrivée pendant une resynchronisation : partie reprise, sans divergence': !!(compl && compl.arriveeResync && compl.arriveeResync.retour && compl.arriveeResync.suite && compl.arriveeResync.divergences === 0) || (REEL && !FAUX_WS),
     'deux onglets, même jeton : l\'ancien s\'arrête sans se reconnecter, le nouveau joue': !!(compl && compl.deuxOnglets && compl.deuxOnglets.repris && compl.deuxOnglets.arret && compl.deuxOnglets.remplacements >= 1 && compl.deuxOnglets.enJeu && compl.deuxOnglets.suite && !compl.deuxOnglets.ancienActif && compl.deuxOnglets.reconnexionsAncien === 0 && compl.deuxOnglets.divergences === 0) || (REEL && !FAUX_WS),
     'hôte rechargé': !rechargeFaite || !!rechargeFaite.fini,
+    [`empreinte indépendante de la mémoire libre (${empreintesInstables} instables sur ${empreintesStabiliteVerifiees})`]: empreintesStabiliteVerifiees > 0 && empreintesInstables === 0,
+    ...(INTERFACE ? { [`interface active chez tous : aucune écriture hors simulation (${ecrituresHorsSimulation})`]: ecrituresHorsSimulation === 0 } : {}),
     ...(VERSUS ? criteresVersus(direct) : {}),
     ...(JOUEURS > 2 ? criteresCoop(r) : {}),
     'vitesses identiques': !!(faits.vitesse && faits.vitesse.identiques),
     'pause vue puis reprise': !!(faits.pause && faits.pause.vue && faits.pause.reprise),
   };
+  // Chantier 1 : la route de Rome n'est contrôlée par le jeu que si la ville a des habitants. Avec 0 habitant au
+  // moment du scénario (selon la croissance des bots), le critère n'est pas vérifiable : montré « non vérifié »,
+  // sans faire échouer le test (aucune divergence et partie continue restent exigées par les autres critères).
+  const nonVerifies = [];
+  const retirer = (debut, raison) => {
+    for (const nom of Object.keys(criteres)) {
+      if (nom.startsWith(debut)) {
+        nonVerifies.push([nom, raison]);
+        delete criteres[nom];
+      }
+    }
+  };
+  if (compl && compl.routeRome && compl.routeRome.population === 0) {
+    retirer('route de Rome', 'ville sans habitants au moment du scénario');
+  }
+  // Même chose pour les essais du garde-fou qui n'ont rien trouvé à essayer dans la ville du scénario
+  // (aucun entrepôt, aucun animal, aucune ruine) : « non vérifié » plutôt qu'un faux succès ou un faux échec.
+  const rien = (liste, champ) => !!(liste && liste.every((r) => !r[champ]));
+  if (rien(direct.fiches, 'ouvertes')) retirer('fiches d\'entrepôts', 'aucun entrepôt ni grenier dans la ville');
+  if (rien(direct.troupeaux, 'essais')) retirer('fantôme sur les troupeaux', 'aucun animal près de la ville');
+  if (rien(direct.tourisme, 'lieux')) retirer('changement de mois (tourisme)', 'aucun lieu de spectacle en service');
+  if (rien(direct.boutonReparer, 'essais')) retirer('bouton « Réparer »', 'aucune ruine réparable');
+  if (rien(direct.reparations, 'ruines')) retirer('réparation d\'une ruine', 'aucune ruine réparable');
   const ok = Object.values(criteres).every(Boolean);
   L.push('');
+  if (INTERFACE) {
+    L.push(`Interface active : ${tousLesClients.map((c) => `${c.nom} ${c.image || 0} images`).join(', ')} ; écritures hors simulation : ${ecrituresHorsSimulation}.`);
+  }
   L.push('Critères');
   for (const [nom, v] of Object.entries(criteres)) {
     L.push(`  [${v ? 'x' : ' '}] ${nom}`);
+  }
+  for (const [nom, raison] of nonVerifies) {
+    L.push(`  [-] ${nom} : non vérifié (${raison})`);
   }
   L.push('');
   L.push(ok ? 'RÉSULTAT : OK (aucune divergence réelle ; la panne injectée a été détectée une fois et réparée).' : 'RÉSULTAT : ÉCHEC');

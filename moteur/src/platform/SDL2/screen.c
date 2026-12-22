@@ -127,6 +127,11 @@ int platform_screen_create(const char *title, int display_scale_percentage, int 
 
     int width, height;
     int fullscreen = system_is_fullscreen_only() ? 1 : setting_fullscreen();
+    // Brutus III : sans affichage (rejouage, tests réseau sous Node), le plein écran des réglages du jeu
+    // (c3.inf) demanderait la taille d'un écran qui n'existe pas (0 x n : division par zéro à l'échelle).
+    if (brutus_rejouage_demande()) {
+        fullscreen = 0;
+    }
     if (fullscreen) {
         SDL_DisplayMode mode;
         SDL_GetDesktopDisplayMode(display_id, &mode);

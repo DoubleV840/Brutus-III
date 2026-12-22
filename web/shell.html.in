@@ -606,6 +606,8 @@
       function multiAfficher(e) {
         var phase = MULTI_PHASES.indexOf(e.phase);
         var avis = (e.alerte ? e.alerte + ' ' : '') + (e.avis || '');
+        // Chantier 1 : texte court pour l'avertissement dans la ville (le texte complet va à la fenêtre Multijoueur)
+        multiAppel('brutus_menu_avis_court', ['string'], [e.avisVille || '']);
         multiAppel('brutus_menu_etat', ['number', 'string', 'string', 'string', 'number', 'number'],
           [phase < 0 ? 0 : phase, e.code || '', e.texte || '', avis, e.joueur > 0 ? e.joueur : 0, e.hote ? 1 : 0]);
         multiAppel('brutus_menu_info', ['string'], [e.info || '']);
@@ -664,6 +666,11 @@
             multi.ls.allerA(param);
           } else if (action === 8) {
             multi.ls.pret(param === 1);
+          } else if (action === 9) {
+            // Chantier 1 : « Signaler un problème » : le journal du client réseau part au relais
+            multi.ls.signalerProbleme().then(function(ok) {
+              multiAppel('brutus_menu_signalement', ['number'], [ok ? 2 : 3]);
+            });
           }
           multiAfficher(multi.ls.etat());
         }
@@ -692,7 +699,12 @@
           base: base,
           surChangement: multiAfficher,
           pomperSurMessage: true,
-          journal: function(m) { console.log('[multijoueur] ' + m); }
+          journal: function(m) { console.log('[multijoueur] ' + m); },
+          // Chantier 1 : rapport de partie (divergences, récupération abandonnée, « Signaler un problème »)
+          version: '@BRUTUS_REVISION@',
+          envoyerRapport: function(rapport) {
+            return BrutusLockstep.envoyerRapportHttp(base, rapport);
+          }
         });
         // Un onglet masqué ralentit les minuteries : la pompe passe aussi par les messages du relais
         // (non limités) et par le retour de visibilité ; le titre prévient que la partie souffre.

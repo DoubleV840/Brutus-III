@@ -70,6 +70,15 @@ npm test && npx wrangler deploy
 npm run demo -- wss://brutus-relais.brutus-iii-serveur-multi.workers.dev   # vérification : deux clients sur le relais en ligne
 ```
 
+**Rapports de partie** (chantier 1, 12/2026) : la page envoie au relais le journal réseau quand une partie se désynchronise à répétition, ou quand un joueur clique « Signaler un problème » (détails : `docs/protocole.md`, « Rapports de partie »). Le relais les range 30 jours dans l'espace KV `RAPPORTS` de Cloudflare (créé le 22/12/2026, lié dans `serveur-multi/wrangler.jsonc` ; sans cette liaison, le relais répond 503 et la page affiche « Envoi impossible »).
+
+Lire les rapports :
+
+```bash
+npx wrangler kv key list --binding RAPPORTS --remote                    # liste (une clé par rapport : r:<code>:<date>:…)
+npx wrangler kv key get "<clé>" --binding RAPPORTS --remote             # un rapport (JSON)
+```
+
 En local, sans compte Cloudflare :
 
 ```bash

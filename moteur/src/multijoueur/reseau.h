@@ -22,6 +22,9 @@
 #define BRUTUS_RESEAU_TAMPON 65536
 /** Fichier où brutus_reseau_empreinte écrit l'empreinte de chaque morceau de la partie (diagnostic). */
 #define BRUTUS_RESEAU_DETAIL "/tmp/brutus-empreinte-detail.txt"
+/** Détail de l'empreinte avant et après l'interface (garde-fou du test --interface, chantier 1). */
+#define BRUTUS_GARDE_AVANT "/tmp/brutus-garde-avant.txt"
+#define BRUTUS_GARDE_APRES "/tmp/brutus-garde-apres.txt"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -71,6 +74,38 @@ BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_tick(void);
 /** Calcule l'empreinte ; retourne les 32 bits bas, brutus_reseau_empreinte_haute() les 32 bits hauts. */
 BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_empreinte(void);
 BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_empreinte_haute(void);
+
+/**
+ * Test --interface (chantier 1) : fait agir l'interface scriptée (fenêtres, fiches, glissers) sur la ville vue,
+ * entre deux ticks, et compare l'empreinte avant et après. 1 si la partie n'a pas changé, 0 sinon (détails dans
+ * BRUTUS_GARDE_AVANT et BRUTUS_GARDE_APRES).
+ */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_interface_test(int image);
+
+/** Tests : 1 si l'empreinte ne change pas quand la mémoire libre est salie (pas d'octet non initialisé). */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_empreinte_stable(void);
+
+/** Tests : fiches de chaque entrepôt et grenier ouvertes sans changer la partie ; (ouvertes << 16) | fautives. */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void);
+
+/** Tests : fantôme de bâtiment sur chaque mouton ou zèbre au repos, sans changer la partie ; (essais << 16) | fautifs. */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void);
+
+/** Tests : charge la partie, joue un changement de mois, rend l'empreinte repliée (moteur ancien contre moteur neuf). */
+BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_test_mois(const char *chemin);
+
+/** Tests : lieux de spectacle comptés pour le tourisme au dernier changement de mois. */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_lieux_tourisme(void);
+
+/** Tests : bouton « Réparer » de la fiche d'une ruine, hors simulation : (ruines << 16) | clics fautifs. */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_bouton_reparer(void);
+
+/** Tests (fin de test seulement, recharge la partie) : réparation indépendante du type choisi par le joueur local ;
+ * (colonne << 20) | (ruines << 16) | (réussies << 8) | fautives (colonne : rang + 1 de la ruine devenue colonne). */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_reparations(void);
+
+/** Tests : contenu brut de l'état (numéro de morceau, taille, octets) dans `chemin`. */
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_brut(const char *chemin);
 BRUTUS_RESEAU_EXPORT int brutus_reseau_sauvegarder(const char *chemin);
 BRUTUS_RESEAU_EXPORT int brutus_reseau_charger(const char *chemin);
 /** Vrai si une partie est en cours (fenêtre de la ville ou de ses dialogues). */

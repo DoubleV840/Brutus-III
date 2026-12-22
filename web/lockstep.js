@@ -37,6 +37,10 @@
   var MS_PAR_TICK = [702, 502, 352, 242, 162, 112, 82, 57, 37, 22, 16];
   var MS_PAR_TICK_RAPIDE = [702, 16, 8, 5, 3, 2];
 
+  // Chantier 1 (12/2026) : rapport de partie (POST /rapport du relais, voir docs/protocole.md).
+  var RAPPORT_LIGNES = 400;
+  var RAPPORT_OCTETS = 60000; // le relais refuse au-delà de 65536
+
   var DEFAUTS = {
     groupe: 5, // ticks par TOUR
     delai: 2, // groupes de délai d'entrée (80 à 160 ms de jeu à vitesse normale)
@@ -174,7 +178,10 @@
     return complete;
   };
 
-  function fabriquerCharge(epoque, attendus, vitesse, pause, sauvegarde) {
+  // Chantier 1 (12/2026) : l'octet de pause porte aussi, en bit 1, la marque « resynchronisation pour divergence »
+  // (l'invité, qui ne compare pas les empreintes, sait ainsi qu'il a divergé). Un client plus ancien lit « === 1 » :
+  // pause + divergence (3) y vaut « pas de pause » (versions mêlées seulement).
+  function fabriquerCharge(epoque, attendus, vitesse, pause, sauvegarde, divergence) {
     var n = attendus.length;
     var charge = new Uint8Array(4 + 1 + 1 + 1 + n + 2 + 1 + sauvegarde.length);
     var p = 0;
@@ -189,7 +196,7 @@
     }
     charge[p++] = vitesse & 255;
     charge[p++] = (vitesse >> 8) & 255;
-    charge[p++] = pause ? 1 : 0;
+    charge[p++] = (pause ? 1 : 0) | (divergence ? 2 : 0);
     charge.set(sauvegarde, p);
     return charge;
   }
@@ -223,7 +230,8 @@
       epoque: epoque,
       attendus: attendus,
       vitesse: charge[p] | (charge[p + 1] << 8),
-      pause: charge[p + 2] === 1,
+      pause: (charge[p + 2] & 1) === 1,
+      divergence: (charge[p + 2] & 2) !== 0,
       sauvegarde: charge.subarray(p + 3),
     };
   }
@@ -488,7 +496,17 @@
     var transport = o.transport;
     var horloge = o.horloge || { maintenant: function () { return Date.now(); } };
     var stockage = o.stockage || { lire: function () { return null; }, ecrire: function () {}, effacer: function () {} };
-    var journal = o.journal || function () {};
+    var journalPage = o.journal || function () {};
+    // Chantier 1 (12/2026) : les 400 dernières lignes du journal (avec l'heure) vont au rapport de partie.
+    var lignesJournal = [];
+    var debutJournal = horloge.maintenant();
+    function journal(m) {
+      lignesJournal.push(((horloge.maintenant() - debutJournal) / 1000).toFixed(1) + " s " + String(m).slice(0, 2000));
+      if (lignesJournal.length > RAPPORT_LIGNES) {
+        lignesJournal.shift();
+      }
+      journalPage(m);
+    }
     var G = o.groupe;
     var D = o.delai;
 
@@ -567,6 +585,10 @@
       rangVitesse: 0, // compteur croissant : ordre d'envoi des VITESSE d'un même joueur
       divergencesRecentes: [], // dates des divergences réparées (fenêtre glissante)
       alerte: "", // divergences à répétition : la partie continue, mais le joueur est prévenu
+      alerteCourte: "", // la même, pour l'avertissement dans la ville
+      alerteNombre: 0,
+      rapport: "", // rapport de partie : "", "envoye" ou "echec"
+      rapportsEnvoyes: {}, // motifs déjà rapportés automatiquement dans cette partie (un rapport par motif)
       details: {}, // tick -> détail par morceau de notre empreinte (diagnostic)
       detailDivergence: "", // dernier détail journalisé lors d'une divergence (tests)
       debutRecuperation: 0,
@@ -708,7 +730,12 @@
         tick: s.actif ? moteur.tick() : 0,
         epoque: s.epoque,
         alerte: s.alerte,
+        alerteCourte: s.alerteCourte,
+        rapport: s.rapport,
         avis: t < s.avisJusqua ? s.avis : "",
+        avisCourt: t < s.avisJusqua ? s.avisCourt : "",
+        // Avertissement dans la ville : l'avis du moment (ordre refusé…) avant l'alerte, qui reste dans la fenêtre
+        avisVille: (t < s.avisJusqua && s.avisCourt) || s.alerteCourte,
         chat: s.chat.slice(),
         latences: s.latences,
         info: s.info,
@@ -723,7 +750,7 @@
         return;
       }
       var e = etat();
-      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets]);
+      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.alerteCourte, e.rapport, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets]);
       if (cle !== s.derniereNotif) {
         s.derniereNotif = cle;
         o.surChangement(e);
@@ -905,6 +932,7 @@
 
     function creer(joueurs, info, pseudo) {
       entrerLobby();
+      nouvelleSession();
       s.rechargee = false;
       s.erreur = null;
       s.info = "";
@@ -915,6 +943,7 @@
 
     function rejoindre(code, pseudo) {
       entrerLobby();
+      nouvelleSession();
       s.rechargee = false;
       s.erreur = null;
       s.pseudo = pseudo ? String(pseudo).slice(0, 40) : "";
@@ -1250,6 +1279,7 @@
       if (n > 0) {
         stats.conflits += n;
         s.avis = "Un autre joueur a agi au même moment : ton ordre n'a pas abouti.";
+        s.avisCourt = "Ordre non abouti : un autre joueur a agi";
         s.avisJusqua = t + 6000;
       }
     }
@@ -1365,6 +1395,92 @@
     // Une divergence réparée par la resynchronisation n'est pas un succès : la cause est un défaut du
     // moteur. On la compte, on journalise le détail par morceau (le nôtre, celui de l'hôte) et, si elles
     // se répètent, on prévient le joueur à l'écran.
+    function majAlerte() {
+      if (!s.alerteNombre) {
+        return;
+      }
+      var rapport = s.rapport === "envoye" ? "Un rapport a été envoyé automatiquement." :
+        s.rapport === "envoi" ? "Envoi du rapport…" : "Le rapport n'a pas pu être envoyé.";
+      s.alerte = "Vos parties se sont désynchronisées " + s.alerteNombre + " fois en " +
+        Math.round(o.fenetreDivergencesMs / 60000) + " minutes et ont été remises d'accord. " +
+        "C'est un défaut du jeu, pas de votre connexion. " + rapport;
+      s.alerteCourte = s.rapport === "envoye" ? "Parties désynchronisées : rapport envoyé" :
+        s.rapport === "envoi" ? "Parties désynchronisées : envoi du rapport" : "Parties désynchronisées (rapport non envoyé)";
+    }
+
+    // Rapport de partie : journal, latences, statistiques. Retourne une promesse de booléen (envoyé ou non) ;
+    // un échec ne change rien à la partie, seulement l'alerte (« Le rapport n'a pas pu être envoyé »).
+    function envoyerRapport(motif, automatique) {
+      var fini = function (ok) {
+        if (automatique) {
+          s.rapport = ok ? "envoye" : "echec";
+          majAlerte();
+          notifier();
+        }
+        return ok;
+      };
+      if (!o.envoyerRapport || !s.code) {
+        return Promise.resolve(fini(false));
+      }
+      var objet = {
+        code: s.code,
+        version: String(o.version || ""),
+        motif: motif,
+        joueur: s.joueur,
+        tick: s.actif ? moteur.tick() : 0,
+        latences: s.latences,
+        stats: stats,
+        detail: s.detailDivergence || "",
+        lignes: lignesJournal.slice(),
+      };
+      var octets = function () {
+        return new TextEncoder().encode(JSON.stringify(objet)).length;
+      };
+      while (objet.lignes.length && octets() > RAPPORT_OCTETS) {
+        objet.lignes.splice(0, Math.max(1, Math.ceil(objet.lignes.length / 10)));
+      }
+      if (automatique) {
+        s.rapport = "envoi";
+        majAlerte();
+      }
+      try {
+        return Promise.resolve(o.envoyerRapport(objet)).then(function (ok) {
+          return fini(!!ok);
+        }, function () {
+          return fini(false);
+        });
+      } catch (e) {
+        return Promise.resolve(fini(false));
+      }
+    }
+
+    // Un rapport automatique par motif et par partie : le relais en garde 5 par salon, il en reste pour
+    // « Signaler un problème » (et des rapports presque identiques n'apprendraient rien de plus).
+    function rapportAutomatique(motif) {
+      if (s.rapportsEnvoyes[motif]) {
+        return;
+      }
+      s.rapportsEnvoyes[motif] = true;
+      envoyerRapport(motif, true);
+    }
+
+    // Nouvelle partie (créer, rejoindre) : l'alerte et les rapports de la précédente sont oubliés.
+    function nouvelleSession() {
+      s.alerte = "";
+      s.alerteCourte = "";
+      s.alerteNombre = 0;
+      s.rapport = "";
+      s.rapportsEnvoyes = {};
+      s.divergencesRecentes = [];
+      s.detailDivergence = "";
+    }
+
+    // Page : bouton « Signaler un problème ».
+    function signalerProbleme() {
+      journal("problème signalé par le joueur");
+      return envoyerRapport("signalement", false);
+    }
+
     function signalerDivergence(tick, joueur, theirs, mienne) {
       var t = horloge.maintenant();
       stats.divergences++;
@@ -1374,6 +1490,14 @@
       if (detail) {
         journal("détail hôte au tick " + tick + " (morceau/champ=empreinte) : " + detail);
       }
+      compterDivergence(t);
+      if (o.surDivergence) {
+        o.surDivergence(tick, joueur, theirs, mienne, detail);
+      }
+    }
+
+    // Divergences rapprochées (hôte : empreinte comparée ; invité : resynchronisation marquée « divergence »).
+    function compterDivergence(t) {
       s.divergencesRecentes.push(t);
       var gardees = [];
       for (var i = 0; i < s.divergencesRecentes.length; i++) {
@@ -1383,13 +1507,23 @@
       }
       s.divergencesRecentes = gardees;
       if (gardees.length >= o.divergencesMax) {
-        s.alerte = "Les deux parties divergent à répétition (" + gardees.length + " fois en " + Math.round(o.fenetreDivergencesMs / 60000) + " min). " +
-          "C'est un défaut du jeu : ouvrez la console du navigateur (journal « divergence ») et gardez-la pour le correctif.";
+        // Chantier 1 (12/2026) : un texte pour le joueur (complet dans la fenêtre Multijoueur, court dans la
+        // ville : la boîte d'avertissement ne montre qu'environ 50 caractères).
+        s.alerteNombre = gardees.length;
+        majAlerte();
+        rapportAutomatique("divergences");
         journal("ALERTE : " + s.alerte);
       }
-      if (o.surDivergence) {
-        o.surDivergence(tick, joueur, theirs, mienne, detail);
-      }
+    }
+
+    // Invité : la sauvegarde reçue est une resynchronisation pour divergence (marque de l'hôte). Notre détail
+    // par morceau est gardé pour le rapport (l'hôte n'a que le sien).
+    function divergenceRecue() {
+      stats.divergences++;
+      var dt = Object.keys(s.details).map(Number).sort(function (a, b) { return a - b; });
+      s.detailDivergence = dt.length ? "invité, tick " + dt[dt.length - 1] + " : " + resumeDetail(s.details[dt[dt.length - 1]]) : "";
+      journal("resynchronisation pour divergence reçue de l'hôte");
+      compterDivergence(horloge.maintenant());
     }
 
     function comparer(tick) {
@@ -1528,6 +1662,9 @@
         for (var d = 0; d < dt.length; d++) {
           journal("détail invité au tick " + dt[d] + " (morceau/champ=empreinte) : " + resumeDetail(s.details[dt[d]]));
         }
+        if (info.divergence) {
+          divergenceRecue();
+        }
       }
       moteur.activer(s.joueur);
       if (ecrire) {
@@ -1607,7 +1744,7 @@
       }
       var epoque = (s.epoque % 255) + 1;
       var attendus = placesAttribuees();
-      var charge = fabriquerCharge(epoque, attendus, vitesse, pause, octets);
+      var charge = fabriquerCharge(epoque, attendus, vitesse, pause, octets, motif === "divergence");
       var msgs = morceauxSauvegarde(charge, tick, epoque, DEST_AUTRES);
       if (!envoyerTous(msgs)) {
         // Socket mort : on ne recharge pas seul (les autres n'ont rien reçu) ; nouvel essai plus tard.
@@ -1900,6 +2037,7 @@
     function abandonnerRecuperation() {
       stats.recuperationsAbandonnees++;
       journal("récupération de la partie abandonnée après " + Math.round(o.recuperationMs / 1000) + " s");
+      rapportAutomatique("recuperation-abandonnee"); // avant oublier() : le code du salon y est encore
       arreterJeu();
       s.arret = true;
       fermerConnexion();
@@ -1956,6 +2094,7 @@
           if (refus > 0) {
             stats.menusRefuses += refus;
             s.avis = "Charger, Recommencer et Quitter la mission sont désactivés pendant une partie multijoueur.";
+            s.avisCourt = "Désactivé pendant une partie multijoueur";
             s.avisJusqua = t + 6000;
           }
         }
@@ -2048,14 +2187,49 @@
       couperConnexion: couperConnexion,
       envoyerChat: envoyerChat,
       signaler: signaler,
+      signalerProbleme: signalerProbleme,
       allerA: allerA,
       // Tests seulement.
+      testDivergence: signalerDivergence,
+      testJournal: journal,
+      testDivergenceRecue: divergenceRecue,
+      testRapportAutomatique: rapportAutomatique,
+      testNouvelleSession: nouvelleSession,
       interne: s,
       moteur: moteur,
     };
   }
 
+  // Rapport de partie vers le relais (POST texte sur /rapport, 204 = gardé). Abandonné après delaiMs : un envoi
+  // bloqué ne laisse pas le bouton « Signaler un problème » sur « Envoi... ». Pas de keepalive : deux rapports
+  // de 60 ko dépasseraient le budget du navigateur (64 ko), et la page reste ouverte pendant l'envoi.
+  function envoyerRapportHttp(base, rapport, options) {
+    var opts = options || {};
+    var f = opts.fetch || (typeof fetch !== "undefined" ? fetch : null);
+    if (!f) {
+      return Promise.resolve(false);
+    }
+    var abandon = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var minuterie = setTimeout(function () {
+      if (abandon) {
+        abandon.abort();
+      }
+    }, opts.delaiMs || 15000);
+    var url = String(base).replace(/^ws/, "http") + "/rapport";
+    return Promise.resolve().then(function () {
+      return f(url, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(rapport),
+        signal: abandon ? abandon.signal : undefined });
+    }).then(function (r) {
+      clearTimeout(minuterie);
+      return r.status === 204;
+    }, function () {
+      clearTimeout(minuterie);
+      return false;
+    });
+  }
+
   var API = {
+    envoyerRapportHttp: envoyerRapportHttp,
     creerLockstep: creerLockstep,
     transportWebSocket: transportWebSocket,
     moteurEmscripten: moteurEmscripten,

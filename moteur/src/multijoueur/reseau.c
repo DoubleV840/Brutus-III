@@ -1,6 +1,7 @@
 // Brutus III : pont entre le moteur et le client réseau JavaScript (voir reseau.h)
 #include "multijoueur/reseau.h"
 
+#include "building/building.h"
 #include "core/log.h"
 #include "game/file.h"
 #include "game/file_io.h"
@@ -10,12 +11,27 @@
 #include "multijoueur/commande.h"
 #include "multijoueur/empreinte.h"
 #include "multijoueur/menu.h"
+#include "multijoueur/rejouage_interface.h"
 #include "multijoueur/simulation.h"
 #include "multijoueur/versus.h"
 #include "city/view.h"
+#include "building/construction.h"
+#include "building/construction_clear.h"
+#include "building/rotation.h"
+#include "city/data_private.h"
+#include "city/finance.h"
+#include "map/building.h"
+#include "building/variant.h"
+#include "figure/action.h"
+#include "figure/figure.h"
+#include "figuretype/animal.h"
+#include "window/building/utility.h"
+#include "window/building_info.h"
 #include "window/city.h"
+#include "window/main_menu.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SORTIE_MAX 32768
@@ -69,7 +85,9 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_ville_est_quittee(void)
 // Pour les tests : simule le retour au menu principal pendant une partie à deux.
 BRUTUS_RESEAU_EXPORT void brutus_reseau_test_quitter_ville(void)
 {
-    brutus_reseau_ville_quittee();
+    // Comme le joueur : retour au menu principal (qui signale la ville quittée). Une ville restée à l'écran
+    // après « ville quittée » serait prise pour la mission suivante (fin de mission en multijoueur, 11/2026).
+    window_main_menu_show(0);
 }
 
 BRUTUS_RESEAU_EXPORT uint8_t *brutus_reseau_tampon(void)
@@ -221,19 +239,260 @@ BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_tick(void)
     return brutus_tick_absolu();
 }
 
-BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_empreinte(void)
+static uint64_t empreinte_avec_detail(const char *chemin)
 {
     // M6b : le détail par morceau est écrit à côté (lu par JS, gardé pour diagnostiquer une divergence).
-    FILE *detail = fopen(BRUTUS_RESEAU_DETAIL, "w");
+    FILE *detail = fopen(chemin, "w");
     // M12 : calculée comme dans la simulation (ville 0 active), pas sur la ville vue : en Versus réseau,
     // chaque joueur voit sa ville, et city_data désigne la ville active.
     brutus_simulation_debut();
-    etat.derniere_empreinte = brutus_empreinte_partie_detail(detail);
+    uint64_t h = brutus_empreinte_partie_detail(detail);
     brutus_simulation_fin();
     if (detail) {
         fclose(detail);
     }
+    return h;
+}
+
+BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_empreinte(void)
+{
+    etat.derniere_empreinte = empreinte_avec_detail(BRUTUS_RESEAU_DETAIL);
     return (uint32_t) (etat.derniere_empreinte & 0xffffffffu);
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_interface_test(int image)
+{
+    // Chantier 1 (12/2026) : entre deux ticks, l'interface ne doit rien changer à la partie. En Versus, la
+    // ville active hors simulation est la ville vue (0 chez l'hôte, 1 chez l'invité) : une écriture de
+    // l'interface y ferait diverger les joueurs. Les commandes que l'interface enverrait sont ignorées,
+    // comme dans le rejouage « interface ouverte » (seul le bot joue).
+    uint64_t avant = empreinte_avec_detail(BRUTUS_GARDE_AVANT);
+    brutus_reseau_test_brut(BRUTUS_GARDE_AVANT ".bin"); // octet par octet, lu par le test en cas d'écart
+    brutus_commandes_interface_ignorer(1);
+    brutus_interface_test_image(image);
+    brutus_interface_test_dessiner(image);
+    if (image % 25 == 13) {
+        window_draw(1); // la ville elle-même (ou la fenêtre ouverte), comme à chaque image dans la page
+    }
+    brutus_commandes_interface_ignorer(0);
+    uint64_t apres = empreinte_avec_detail(BRUTUS_GARDE_APRES);
+    if (avant != apres) {
+        brutus_reseau_test_brut(BRUTUS_GARDE_APRES ".bin");
+    }
+    return avant == apres;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_empreinte_stable(void)
+{
+    // Chantier 1 (12/2026) : l'empreinte ne doit dépendre que de la partie, pas de ce qui traîne dans la
+    // mémoire libre. On salit la mémoire libre (gros blocs remplis puis libérés : les sauvegardes les
+    // réutilisent) entre deux calculs ; ils doivent donner la même chose.
+    uint64_t h1 = brutus_empreinte_partie();
+    for (size_t t = 1024; t <= 8u * 1024u * 1024u; t *= 2) {
+        void *p = malloc(t);
+        if (p) {
+            memset(p, 0xA5, t);
+            free(p);
+        }
+    }
+    uint64_t h2 = brutus_empreinte_partie();
+    return h1 == h2;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void)
+{
+    // Chantier 1 (12/2026) : la fiche d'un entrepôt ou d'un grenier recalcule son accès à la route. Ce calcul ne
+    // doit rien changer à la partie, même quand l'accès gardé par la simulation n'est plus celui que la fiche
+    // trouve (accès périmé, simulé ici puis remis). Retourne (fiches ouvertes << 16) | fiches fautives.
+    static const building_type types[] = { BUILDING_WAREHOUSE, BUILDING_GRANARY };
+    int ouvertes = 0, fautives = 0;
+    for (int t = 0; t < 2; t++) {
+        for (building *b = building_first_of_type(types[t]); b; b = b->next_of_type) {
+            if (b->state != BUILDING_STATE_IN_USE) {
+                continue;
+            }
+            unsigned char ax = b->road_access_x, ay = b->road_access_y;
+            b->road_access_x = 0;
+            b->road_access_y = 0;
+            uint64_t avant = brutus_empreinte_partie();
+            window_building_info_show(b->grid_offset);
+            window_city_show();
+            ouvertes++;
+            if (brutus_empreinte_partie() != avant) {
+                fautives++;
+            }
+            b->road_access_x = ax;
+            b->road_access_y = ay;
+        }
+    }
+    return (ouvertes << 16) | fautives;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void)
+{
+    // Chantier 1 (12/2026) : le fantôme d'un bâtiment posé sur un mouton ou un zèbre au repos le pousse à côté
+    // (figure_animal_try_nudge_at). Hors simulation, en multijoueur, cela ne doit rien changer à la partie.
+    // Retourne (animaux essayés << 16) | essais qui ont changé la partie.
+    int essais = 0, fautifs = 0;
+    for (unsigned int i = 1; i < figure_count(); i++) {
+        figure *f = figure_get(i);
+        if (f->state != FIGURE_STATE_ALIVE || (f->type != FIGURE_SHEEP && f->type != FIGURE_ZEBRA) ||
+            f->action_state != FIGURE_ACTION_196_HERD_ANIMAL_AT_REST) {
+            continue;
+        }
+        uint64_t avant = brutus_empreinte_partie();
+        figure_animal_try_nudge_at(f->grid_offset, f->grid_offset, 1);
+        essais++;
+        if (brutus_empreinte_partie() != avant) {
+            fautifs++;
+        }
+    }
+    return (essais << 16) | fautifs;
+}
+
+static int test_mois_lieux;
+
+BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_test_mois(const char *chemin)
+{
+    // Chantier 1 (12/2026) : charge la partie, joue un changement de mois (taxes, tourisme…) et rend l'empreinte
+    // repliée sur 32 bits. Le test la compare entre un moteur qui tourne depuis longtemps et un moteur neuf (page
+    // rechargée) : le résultat ne doit dépendre que de la partie.
+    if (!brutus_reseau_charger(chemin)) {
+        return 0;
+    }
+    brutus_simulation_debut();
+    // Ville de 2 000 habitants et lieux de spectacle mis en service avec au moins un employé : un ou deux lieux par
+    // type comptent alors pour le tourisme (couverture 500 à 1 000), les suivants non.
+    city_data.population.population = 2000;
+    for (unsigned int i = 1; i < building_count(); i++) {
+        building *b = building_get(i);
+        if (b->state != BUILDING_STATE_UNUSED && (b->type == BUILDING_TAVERN ||
+            b->type == BUILDING_THEATER || b->type == BUILDING_AMPHITHEATER || b->type == BUILDING_ARENA)) {
+            b->state = BUILDING_STATE_IN_USE;
+            if (!b->num_workers) {
+                b->num_workers = 1;
+            }
+        }
+    }
+    city_finance_handle_month_change();
+    test_mois_lieux = 0;
+    for (unsigned int i = 1; i < building_count(); i++) {
+        building *b = building_get(i);
+        if (b->is_tourism_venue && b->state == BUILDING_STATE_IN_USE && b->num_workers) {
+            test_mois_lieux += b->tourism_disabled ? 1 : 256; // désactivés en bas, actifs au-dessus
+        }
+    }
+    brutus_simulation_fin();
+    uint64_t h = brutus_empreinte_partie();
+    return (uint32_t) (h ^ (h >> 32));
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_lieux_tourisme(void)
+{
+    // Lieux de spectacle du dernier brutus_reseau_test_mois : actifs × 256 + désactivés pour le tourisme
+    return test_mois_lieux;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_bouton_reparer(void)
+{
+    // Chantier 1 (12/2026) : le bouton « Réparer le bâtiment » de la fiche d'une ruine, cliqué hors simulation,
+    // ne doit pas changer la partie (il envoie une commande ; ici les commandes de l'interface sont jetées).
+    // Retourne (ruines essayées << 16) | clics qui ont changé la partie. Ne change rien si tout va bien.
+    int essais = 0, fautifs = 0;
+    for (unsigned int i = 1; i < building_count() && essais < 4; i++) {
+        building *b = building_get(i);
+        if ((b->state == BUILDING_STATE_RUBBLE || b->type == BUILDING_BURNING_RUIN) &&
+            b->brutus_proprietaire == brutus_ville_active() && building_can_repair(b)) {
+            uint64_t avant = brutus_empreinte_partie();
+            brutus_commandes_interface_ignorer(1);
+            window_building_rubble_reparer(b->grid_offset);
+            brutus_commandes_interface_ignorer(0);
+            essais++;
+            if (brutus_empreinte_partie() != avant) {
+                fautifs++;
+            }
+        }
+    }
+    return (essais << 16) | fautifs;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_reparations(void)
+{
+    // Chantier 1 (12/2026) : la réparation d'un bâtiment (commande reparer-confirme) ne doit pas dépendre du type
+    // de bâtiment choisi par le joueur local (terrain requis : roche, pré, eau, arbres). Même partie rechargée, même
+    // ruine réparée, type local différent : même empreinte. À la fin d'un test seulement (recharge la partie).
+    // Retourne (ruines essayées << 16) | (réparations réussies << 8) | réparations qui dépendent du type local.
+    // Dernière variante (BUILDING_REPAIR_LAND) : même outil que la référence, mais rotation locale non nulle
+    // (variante des bâtiments qui en ont : tour, kiosque, colonne, barrage…).
+    static const building_type types_locaux[] = {
+        BUILDING_MARBLE_QUARRY, BUILDING_WHEAT_FARM, BUILDING_CLAY_PIT, BUILDING_TIMBER_YARD, BUILDING_REPAIR_LAND
+    };
+    static const char *chemin = "/tmp/brutus-test-reparations.svx";
+    // Jusqu'à 4 ruines, d'abord celles d'un bâtiment à variantes (la rotation locale y compte)
+    int ruines[4];
+    int nb = 0;
+    for (int passe = 0; passe < 2; passe++) {
+        for (unsigned int i = 1; i < building_count() && nb < 4; i++) {
+            building *b = building_get(i);
+            if ((b->state == BUILDING_STATE_RUBBLE || b->type == BUILDING_BURNING_RUIN) &&
+                b->brutus_proprietaire == brutus_ville_active() && building_can_repair(b)) {
+                building_type og = b->data.rubble.og_type ? b->data.rubble.og_type : b->type;
+                if ((passe == 0) == (building_variant_has_variants(og) != 0)) {
+                    ruines[nb++] = b->grid_offset;
+                }
+            }
+        }
+    }
+    // Pas de ruine d'un bâtiment à variantes en général : une ruine devient celle d'une colonne
+    // décorative (12 variantes), pour que la rotation locale compte. Avant la sauvegarde : vaut pour tout le test.
+    int colonne = 0;
+    if (nb && !building_variant_has_variants(building_get(map_building_rubble_building_id(ruines[0]))->data.rubble.og_type)) {
+        for (int r = 0; r < nb; r++) {
+            building *b = building_get(map_building_rubble_building_id(ruines[r]));
+            if (b->type == BUILDING_BURNING_RUIN || b->size == 1) { // ruine incendiée : og_type et og_size font foi
+                b->data.rubble.og_type = BUILDING_DECORATIVE_COLUMN;
+                b->data.rubble.og_size = 1;
+                colonne = 1 + r;
+                break;
+            }
+        }
+    }
+    if (!brutus_reseau_sauvegarder(chemin)) {
+        return -1;
+    }
+    int reussies = 0, fautives = 0;
+    for (int r = 0; r < nb; r++) {
+        int x = map_grid_offset_to_x(ruines[r]), y = map_grid_offset_to_y(ruines[r]);
+        uint64_t reference = 0;
+        for (int v = -1; v < (int) (sizeof(types_locaux) / sizeof(types_locaux[0])); v++) {
+            brutus_reseau_charger(chemin);
+            uint64_t avant = brutus_empreinte_partie();
+            // Référence : l'outil « réparer » en main, comme en solo quand le joueur confirme la réparation
+            building_construction_set_type(v < 0 ? BUILDING_REPAIR_LAND : types_locaux[v], 0);
+            building_rotation_brutus_ecrire(v == (int) (sizeof(types_locaux) / sizeof(types_locaux[0])) - 1 ? 1 : 0,
+                v == (int) (sizeof(types_locaux) / sizeof(types_locaux[0])) - 1 ? 3 : 0, 1);
+            brutus_simulation_debut();
+            building_construction_brutus_reparer_confirme(x, y, x, y);
+            brutus_simulation_fin();
+            uint64_t apres = brutus_empreinte_partie();
+            building_construction_set_type(BUILDING_REPAIR_LAND, 0); // efface aussi le terrain requis
+            building_construction_clear_type();
+            if (v < 0) {
+                reference = apres;
+                reussies += apres != avant;
+            } else if (apres != reference) {
+                fautives++;
+                break;
+            }
+        }
+    }
+    brutus_reseau_charger(chemin);
+    return (colonne << 20) | (nb << 16) | (reussies << 8) | fautives;
+}
+
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_derniere_fiche(void)
+{
+    return brutus_interface_test_derniere_fiche();
 }
 
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_brut(const char *chemin)
