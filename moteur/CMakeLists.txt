@@ -235,11 +235,18 @@ if(${TARGET_PLATFORM} STREQUAL "emscripten")
     # place du marqueur de style arobase BRUTUS_LOCKSTEP_JS arobase. Le contenu substitué n'est pas
     # ré-analysé par configure_file ; il ne doit pas contenir de dollar+accolade ni de marqueur arobase.
     get_filename_component(BRUTUS_SHELL_DIR "${BRUTUS_SHELL_IN}" DIRECTORY)
+    # Chantier 2 : fflate (web/fflate.js, MIT) passe devant, pour la sauvegarde compressée des resynchronisations.
     set(BRUTUS_LOCKSTEP_JS "")
+    set(BRUTUS_FFLATE_JS "")
+    if(EXISTS "${BRUTUS_SHELL_DIR}/fflate.js")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BRUTUS_SHELL_DIR}/fflate.js")
+        file(READ "${BRUTUS_SHELL_DIR}/fflate.js" BRUTUS_FFLATE_JS)
+    endif()
     if(EXISTS "${BRUTUS_SHELL_DIR}/lockstep.js")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BRUTUS_SHELL_DIR}/lockstep.js")
         file(READ "${BRUTUS_SHELL_DIR}/lockstep.js" BRUTUS_LOCKSTEP_JS)
     endif()
+    string(PREPEND BRUTUS_LOCKSTEP_JS "${BRUTUS_FFLATE_JS}\n")
     configure_file(${BRUTUS_SHELL_IN} ${PROJECT_SOURCE_DIR}/res/shell.html)
 endif()
 

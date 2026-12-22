@@ -48,9 +48,12 @@
   var RENEGOCIATION_MS = 10000; // au plus une négociation par paire toutes les 10 s
   var STUN = "stun:stun.cloudflare.com:3478";
   // Préfixe de la SAUVEGARDE (ajouté par ce client devant les octets de la sauvegarde du moteur) :
-  // « BR3S », version, époque, nombre de joueurs attendus, leurs numéros, vitesse (u16), pause (u8).
+  // « BR3S », version, drapeaux, époque, nombre de joueurs attendus, leurs numéros, vitesse (u16), pause (u8),
+  // puis, si la sauvegarde est compressée (drapeau bit 0), sa taille d'origine (u32) avant les octets deflate.
   var MAGIE = [0x42, 0x52, 0x33, 0x53];
-  var VERSION_PREFIXE = 1;
+  var VERSION_PREFIXE = 2;
+  var COMPRESSEE = 1;
+  var SAUVEGARDE_MAX = 8 * 1024 * 1024; // une sauvegarde décompressée de plus de 8 Mo est refusée
   var VITESSES = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 500];
   var MS_PAR_TICK = [702, 502, 352, 242, 162, 112, 82, 57, 37, 22, 16];
   var MS_PAR_TICK_RAPIDE = [702, 16, 8, 5, 3, 2];
@@ -200,14 +203,43 @@
   // Chantier 1 (12/2026) : l'octet de pause porte aussi, en bit 1, la marque « resynchronisation pour divergence »
   // (l'invité, qui ne compare pas les empreintes, sait ainsi qu'il a divergé). Un client plus ancien lit « === 1 » :
   // pause + divergence (3) y vaut « pas de pause » (versions mêlées seulement).
+  // Chantier 2 : fflate (web/fflate.js) : variable globale dans la page, module sous Node.
+  function bibliothequeFflate() {
+    if (racine.fflate) {
+      return racine.fflate;
+    }
+    if (typeof require === "function") {
+      try {
+        return require("./fflate.js");
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  // Chantier 2 : la sauvegarde est compressée (deflate, niveau 6) quand on y gagne plus de 10 % : environ moitié
+  // moins de données à envoyer à chaque resynchronisation.
   function fabriquerCharge(epoque, attendus, vitesse, pause, sauvegarde, divergence) {
     var n = attendus.length;
-    var charge = new Uint8Array(4 + 1 + 1 + 1 + n + 2 + 1 + sauvegarde.length);
+    var ff = bibliothequeFflate();
+    var donnees = sauvegarde;
+    var drapeaux = 0;
+    if (ff && sauvegarde.length > 0) {
+      var comprimee = ff.deflateSync(sauvegarde, { level: 6 });
+      if (comprimee.length + 4 < sauvegarde.length * 0.9) {
+        donnees = comprimee;
+        drapeaux |= COMPRESSEE;
+      }
+    }
+    var entete = 4 + 1 + 1 + 1 + 1 + n + 2 + 1 + (drapeaux & COMPRESSEE ? 4 : 0);
+    var charge = new Uint8Array(entete + donnees.length);
     var p = 0;
     for (var i = 0; i < 4; i++) {
       charge[p++] = MAGIE[i];
     }
     charge[p++] = VERSION_PREFIXE;
+    charge[p++] = drapeaux;
     charge[p++] = epoque;
     charge[p++] = n;
     for (var j = 0; j < n; j++) {
@@ -216,12 +248,19 @@
     charge[p++] = vitesse & 255;
     charge[p++] = (vitesse >> 8) & 255;
     charge[p++] = (pause ? 1 : 0) | (divergence ? 2 : 0);
-    charge.set(sauvegarde, p);
+    if (drapeaux & COMPRESSEE) {
+      var l = sauvegarde.length;
+      charge[p++] = l & 255;
+      charge[p++] = (l >>> 8) & 255;
+      charge[p++] = (l >>> 16) & 255;
+      charge[p++] = (l >>> 24) & 255;
+    }
+    charge.set(donnees, p);
     return charge;
   }
 
   function lireCharge(charge) {
-    if (charge.length < 11) {
+    if (charge.length < 12) {
       return null;
     }
     for (var i = 0; i < 4; i++) {
@@ -232,20 +271,22 @@
     if (charge[4] !== VERSION_PREFIXE) {
       return null;
     }
-    var epoque = charge[5];
-    var n = charge[6];
-    if (n < 1 || n > JOUEURS_MAX || 7 + n + 3 > charge.length) {
+    var drapeaux = charge[5];
+    var epoque = charge[6];
+    var n = charge[7];
+    var compressee = (drapeaux & COMPRESSEE) !== 0;
+    if (n < 1 || n > JOUEURS_MAX || 8 + n + 3 + (compressee ? 4 : 0) > charge.length) {
       return null;
     }
     var attendus = [];
     for (var j = 0; j < n; j++) {
-      if (charge[7 + j] >= JOUEURS_MAX) {
+      if (charge[8 + j] >= JOUEURS_MAX) {
         return null;
       }
-      attendus.push(charge[7 + j]);
+      attendus.push(charge[8 + j]);
     }
-    var p = 7 + n;
-    return {
+    var p = 8 + n;
+    var info = {
       epoque: epoque,
       attendus: attendus,
       vitesse: charge[p] | (charge[p + 1] << 8),
@@ -253,6 +294,25 @@
       divergence: (charge[p + 2] & 2) !== 0,
       sauvegarde: charge.subarray(p + 3),
     };
+    if (compressee) {
+      var q = p + 3;
+      var taille = (charge[q] | (charge[q + 1] << 8) | (charge[q + 2] << 16) | (charge[q + 3] << 24)) >>> 0;
+      var ff = bibliothequeFflate();
+      if (!ff || taille > SAUVEGARDE_MAX) {
+        return null;
+      }
+      try {
+        // Un octet de plus que la taille annoncée : une décompression qui la dépasse se voit et est refusée.
+        var sortie = ff.inflateSync(charge.subarray(q + 4), { out: new Uint8Array(taille + 1) });
+        if (sortie.length !== taille) {
+          return null;
+        }
+        info.sauvegarde = sortie;
+      } catch (e) {
+        return null;
+      }
+    }
+    return info;
   }
 
   function hex(octets) {
