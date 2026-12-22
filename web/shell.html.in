@@ -702,6 +702,13 @@
           journal: function(m) { console.log('[multijoueur] ' + m); },
           // Chantier 1 : rapport de partie (divergences, récupération abandonnée, « Signaler un problème »)
           version: '@BRUTUS_REVISION@',
+          // Chantier 3 : version du jeu, comparée à celle des autres joueurs dans le lobby. L'application pour
+          // ordinateur met window.BRUTUS_PLATEFORME = 'app' avant de charger la page (« mets à jour l'application »).
+          jeu: {
+            numero: Number('@BRUTUS_VERSION_NUM@') || 0,
+            revision: '@BRUTUS_REVISION@',
+            plateforme: window.BRUTUS_PLATEFORME === 'app' ? 'app' : 'web'
+          },
           envoyerRapport: function(rapport) {
             return BrutusLockstep.envoyerRapportHttp(base, rapport);
           }

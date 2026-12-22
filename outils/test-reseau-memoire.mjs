@@ -28,6 +28,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 
+// Chantier 3 : version du jeu donnée à chaque client (comme la page : date du commit, révision, plateforme).
+const VERSION_TEST = { numero: 1797932028, revision: 'test-reseau', plateforme: 'web' };
+const versionsVues = [];
 const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);
 const opt = (nom, defaut) => {
@@ -680,7 +683,10 @@ class Client {
       stockage: this.stockage,
       journal: (l) => ecrire(`[${nom}] ${l}`),
       surEmpreinte: noterEmpreinte,
+      // Chantier 3 : tous les clients ont la même version du jeu (aucun message de version ne doit apparaître)
+      jeu: VERSION_TEST,
       surChangement: (e) => {
+        if (e.version) versionsVues.push(`${nom} : ${e.version}`);
         this.phases[e.phase] = (this.phases[e.phase] || 0) + 1;
         ecrire(`[${nom}] phase « ${e.phase} »${e.texte ? ' : ' + e.texte : ''}`);
       },
@@ -1789,6 +1795,7 @@ function rapport(r, erreur) {
     ...(VERSUS ? criteresVersus(direct) : {}),
     ...(JOUEURS > 2 ? criteresCoop(r) : {}),
     'vitesses identiques': !!(faits.vitesse && faits.vitesse.identiques),
+    'même version du jeu chez tous : aucun message de version': versionsVues.length === 0,
     'pause vue puis reprise': !!(faits.pause && faits.pause.vue && faits.pause.reprise),
   };
   // Chantier 1 : la route de Rome n'est contrôlée par le jeu que si la ville a des habitants. Avec 0 habitant au

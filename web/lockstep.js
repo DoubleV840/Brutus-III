@@ -273,6 +273,61 @@
     return "Joueur " + (j + 1);
   }
 
+  // ---------------------------------------------------------------- Chantier 3 : version du jeu
+  // La version de chaque joueur voyage dans le message PRET du lobby, après l'octet « prêt » : JSON
+  // {"n": date du commit en secondes, "r": révision, "p": "web" ou "app"}. Le relais ne lit pas les données ; un
+  // client d'avant ce chantier n'envoie et ne lit que l'octet 0. Même révision = même jeu ; sinon la date dit
+  // qui est en retard. La page de l'application pour ordinateur (chantier 4) donne plateforme "app".
+
+  function encoderVersion(jeu) {
+    var texte = JSON.stringify({ n: Number(jeu.numero) || 0, r: String(jeu.revision || "").slice(0, 80),
+      p: jeu.plateforme === "app" ? "app" : "web" });
+    return new TextEncoder().encode(texte);
+  }
+
+  // Version annoncée dans un PRET ; PRET d'un seul octet (client d'avant) : version inconnue, donc plus ancienne.
+  function lireVersionPret(donnees) {
+    var ancienne = { numero: 0, revision: "", plateforme: "" };
+    if (!donnees || donnees.length <= 1) {
+      return ancienne;
+    }
+    try {
+      var v = JSON.parse(new TextDecoder().decode(donnees.subarray(1)));
+      return { numero: Number(v.n) || 0, revision: String(v.r || ""), plateforme: v.p === "app" ? "app" : "web" };
+    } catch (e) {
+      return ancienne;
+    }
+  }
+
+  // null : pas de version locale (aucune vérification) ; 0 même révision ; -1 la locale est plus ancienne ;
+  // 1 la locale est plus récente ; 2 révisions différentes du même jour (ordre inconnu).
+  function comparerVersions(locale, distante) {
+    if (!locale || !locale.numero || !locale.revision || !distante) {
+      return null;
+    }
+    if (distante.revision === locale.revision) {
+      return 0;
+    }
+    if (!distante.numero || distante.numero < locale.numero) {
+      return 1;
+    }
+    return distante.numero > locale.numero ? -1 : 2;
+  }
+
+  function messageVersion(cmp, distante, nom, plateformeLocale) {
+    if (cmp === -1) {
+      return nom + " a une version plus récente : " + (plateformeLocale === "app" ? "mets à jour l'application." : "recharge ta page.");
+    }
+    if (cmp === 1) {
+      return nom + " a une version plus ancienne : il faut " +
+        (distante && distante.plateforme === "app" ? "mettre à jour son application." : "recharger sa page.");
+    }
+    if (cmp === 2) {
+      return "Versions du jeu différentes : rechargez la page tous les deux.";
+    }
+    return "";
+  }
+
   // ---------------------------------------------------------------- adaptateurs
 
   // Transport WebSocket du navigateur (et de Node 22+). L'écouteur reçoit ouvert(), message(texte ou
@@ -546,6 +601,7 @@
       lobby: false,
       pret: false, // le joueur local est prêt
       prets: {}, // joueur → prêt (annoncé par chacun, message PRET)
+      versions: {}, // chantier 3 : joueur → version du jeu annoncée dans son PRET
       conn: null,
       gen: 0,
       connecte: false, // bienvenue reçue sur la connexion courante
@@ -663,6 +719,7 @@
 
     function etat() {
       var t = horloge.maintenant();
+      var version = problemeVersion();
       var att = attente(t);
       var texte = "";
       var phase;
@@ -732,7 +789,9 @@
         alerte: s.alerte,
         alerteCourte: s.alerteCourte,
         rapport: s.rapport,
-        avis: t < s.avisJusqua ? s.avis : "",
+        // Chantier 3 : un problème de version passe avant l'avis du moment
+        version: version,
+        avis: version ? version + (t < s.avisJusqua && s.avis ? " " + s.avis : "") : (t < s.avisJusqua ? s.avis : ""),
         avisCourt: t < s.avisJusqua ? s.avisCourt : "",
         // Avertissement dans la ville : l'avis du moment (ordre refusé…) avant l'alerte, qui reste dans la fenêtre
         avisVille: (t < s.avisJusqua && s.avisCourt) || s.alerteCourte,
@@ -750,7 +809,7 @@
         return;
       }
       var e = etat();
-      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.alerteCourte, e.rapport, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets]);
+      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.alerteCourte, e.rapport, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets, e.version]);
       if (cle !== s.derniereNotif) {
         s.derniereNotif = cle;
         o.surChangement(e);
@@ -764,7 +823,41 @@
     }
 
     function diffuserPret() {
-      envoyerBin(TYPE.PRET, 0, new Uint8Array([s.pret ? 1 : 0]), DEST_TOUS);
+      var pret = new Uint8Array([s.pret ? 1 : 0]);
+      if (o.jeu) {
+        // Chantier 3 : la version du jeu suit l'octet « prêt »
+        var v = encoderVersion(o.jeu);
+        var d = new Uint8Array(1 + v.length);
+        d[0] = pret[0];
+        d.set(v, 1);
+        pret = d;
+      }
+      envoyerBin(TYPE.PRET, 0, pret, DEST_TOUS);
+    }
+
+    // Chantier 3 : texte du premier problème de version avec un joueur connecté ("" si aucun).
+    function nomSalon(j) {
+      for (var i = 0; i < s.salon.length; i++) {
+        if (s.salon[i].joueur === j && s.salon[i].pseudo) {
+          return s.salon[i].pseudo;
+        }
+      }
+      return nomJoueur(j);
+    }
+
+    function problemeVersion() {
+      for (var i = 0; i < s.salon.length; i++) {
+        var p = s.salon[i];
+        var v = s.versions[p.joueur];
+        if (p.joueur === s.joueur || !p.connecte || !v) {
+          continue;
+        }
+        var cmp = comparerVersions(o.jeu, v);
+        if (cmp !== null && cmp !== 0) {
+          return messageVersion(cmp, v, nomSalon(p.joueur), o.jeu.plateforme);
+        }
+      }
+      return "";
     }
 
     // Lobby : « Prêt » (ou plus prêt) du joueur local.
@@ -784,6 +877,9 @@
     function verifierDepart() {
       if (s.joueur !== 0 || !s.lobby || s.actif || !s.connecte || s.resyncEnAttente !== null) {
         return;
+      }
+      if (problemeVersion()) {
+        return; // chantier 3 : pas de départ tant qu'un joueur n'a pas la même version
       }
       var presents = 0;
       for (var i = 0; i < s.salon.length; i++) {
@@ -928,6 +1024,7 @@
       s.lobby = true;
       s.pret = false;
       s.prets = {};
+      s.versions = {};
     }
 
     function creer(joueurs, info, pseudo) {
@@ -963,6 +1060,7 @@
       s.lobby = !!g.lobby;
       s.pret = false;
       s.prets = {};
+      s.versions = {};
       s.session = true;
       s.rechargee = true;
       s.erreur = null;
@@ -976,6 +1074,7 @@
       s.lobby = false;
       s.pret = false;
       s.prets = {};
+      s.versions = {};
       s.session = false;
       s.code = null;
       s.jeton = null;
@@ -1003,8 +1102,11 @@
           break;
         case "joueur-arrive":
           s.salon = m.joueurs || s.salon;
+          // Le nouveau venu apprend qui est prêt et (chantier 3) la version de chacun, aussi dans une Coop
+          // commencée : ce PRET part avant la sauvegarde de l'hôte, dans le même flux.
+          diffuserPret();
           if (s.lobby) {
-            diffuserPret(); // le nouveau venu apprend qui est prêt ; la partie attend que tous le soient
+            // la partie attend que tous soient prêts
           } else if (s.joueur === 0) {
             demanderResync("arrivée du joueur " + (m.joueur + 1));
           }
@@ -1012,8 +1114,9 @@
         case "joueur-revenu":
           // Peut arriver sans joueur-parti avant (connexion remplacée) : même traitement.
           s.salon = m.joueurs || s.salon;
+          diffuserPret();
           if (s.lobby) {
-            diffuserPret();
+            // la partie attend que tous soient prêts
           } else if (s.joueur === 0) {
             demanderResync("retour du joueur " + (m.joueur + 1));
           }
@@ -1026,6 +1129,7 @@
           break;
         case "joueur-expulse":
           s.prets[m.joueur] = false;
+          delete s.versions[m.joueur]; // la place ira à un autre joueur
           s.salon = m.joueurs || s.salon;
           oublierJoueur(m.joueur);
           if (s.joueur === 0 && !s.lobby) {
@@ -1152,6 +1256,7 @@
         case TYPE.PRET:
           if (m.donnees.length >= 1) {
             s.prets[m.joueur] = m.donnees[0] === 1;
+            s.versions[m.joueur] = lireVersionPret(m.donnees);
           }
           break;
         default:
@@ -1603,6 +1708,17 @@
         return;
       }
       if (s.joueur !== 0 && m.joueur === 0) {
+        // Chantier 3 : jamais la partie d'un hôte qui n'a pas la même version (elle divergerait). La session est
+        // gardée : la page rechargée revient à la même place.
+        var cmpHote = s.versions[0] ? comparerVersions(o.jeu, s.versions[0]) : null;
+        if (cmpHote !== null && cmpHote !== 0) {
+          journal("partie de l'hôte refusée : version différente (" + s.versions[0].revision + ")");
+          s.arret = true;
+          s.erreur = messageVersion(cmpHote, s.versions[0], nomSalon(0), o.jeu.plateforme);
+          arreterJeu();
+          fermerConnexion();
+          return;
+        }
         appliquerSauvegarde(info, true);
       } else if (s.joueur === 0 && m.joueur !== 0 && s.attendSauvegardeInvite) {
         // Notre propre état, retrouvé chez un invité : on le charge puis on le renvoie à tous.
@@ -2230,6 +2346,10 @@
 
   var API = {
     envoyerRapportHttp: envoyerRapportHttp,
+    encoderVersion: encoderVersion,
+    lireVersionPret: lireVersionPret,
+    comparerVersions: comparerVersions,
+    messageVersion: messageVersion,
     creerLockstep: creerLockstep,
     transportWebSocket: transportWebSocket,
     moteurEmscripten: moteurEmscripten,

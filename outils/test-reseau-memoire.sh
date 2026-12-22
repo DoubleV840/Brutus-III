@@ -60,6 +60,9 @@ CARTE_DEFAUT=Lugdunum
 [ -z "$VERSUS" ] || CARTE_DEFAUT="Brutus - Deux rives"
 CARTE="${POSITIONNELS[1]:-$CARTE_DEFAUT}"
 JEU="$RACINE/jeu-original/app/jeu1"
+# Chantier 3 : chemin réel (un worktree relie jeu-original par un lien symbolique, que le montage NODEFS du wasm
+# ne suit pas : le moteur ne trouvait pas les fichiers du jeu).
+[ -d "$JEU" ] && JEU="$(cd "$JEU" && pwd -P)"
 BUILD="$RACINE/build-reseau-wasm"
 SORTIE="$RACINE/build-reseau"
 export EM_CACHE="$RACINE/.emcache"
