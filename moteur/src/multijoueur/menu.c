@@ -35,6 +35,7 @@
 #define TEXTE_MAX 400
 #define AVERTISSEMENT_LARGEUR_MAX 440 // graphics/warning.c : boîte de 460 pixels au plus
 #define CODE_MAX 8
+#define PARTIES_MAX 2 // chantier 4 : parties trouvées sur le réseau, montrées à l'accueil en « En local »
 
 enum { MODE_COOP = 0, MODE_VERSUS = 1 };
 
@@ -98,6 +99,11 @@ static struct {
     char pseudos[BRUTUS_JOUEURS_MAX][64]; // M12 : pseudo de chaque joueur du salon (UTF-8, donné par le relais)
     int lobby;    // la partie n'a pas démarré : chacun clique « Prêt »
     int moi_pret; // le joueur local est prêt
+    // chantier 4 : application pour ordinateur
+    int local_disponible; // le choix « En ligne » / « En local » est proposé
+    int reseau_local;     // « En local » choisi
+    int nb_parties;
+    char parties[PARTIES_MAX][160]; // libellés UTF-8 des parties trouvées sur le réseau
 } etat = { .combat = 1, .duree = BRUTUS_VICTOIRE_DUREE_DEFAUT, .places = 2 };
 
 static uint8_t saisie_code[CODE_MAX];
@@ -323,6 +329,41 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_chat(int id, int joueur, const char *texte
     window_invalidate();
 }
 
+// ------------------------------------------------------------------ chantier 4 : « En ligne » / « En local »
+
+BRUTUS_RESEAU_EXPORT void brutus_menu_local_disponible(int oui)
+{
+    etat.local_disponible = oui ? 1 : 0;
+    if (!oui) {
+        etat.reseau_local = 0;
+    }
+    window_invalidate();
+}
+
+BRUTUS_RESEAU_EXPORT void brutus_menu_reseau_definir(int local)
+{
+    etat.reseau_local = local && etat.local_disponible ? 1 : 0;
+    window_invalidate();
+}
+
+BRUTUS_RESEAU_EXPORT void brutus_menu_parties_vider(void)
+{
+    etat.nb_parties = 0;
+    window_invalidate();
+}
+
+BRUTUS_RESEAU_EXPORT void brutus_menu_partie(int indice, const char *libelle)
+{
+    if (indice < 0 || indice >= PARTIES_MAX) {
+        return;
+    }
+    snprintf(etat.parties[indice], sizeof(etat.parties[indice]), "%s", libelle ? libelle : "");
+    if (indice >= etat.nb_parties) {
+        etat.nb_parties = indice + 1;
+    }
+    window_invalidate();
+}
+
 // ------------------------------------------------------------------ lu par JS
 
 static void demander(int action, int parametre, const uint8_t *texte)
@@ -521,13 +562,16 @@ enum {
     B_PLACES,
     B_PRET,
     B_CAMPAGNE,
-    B_SIGNALER
+    B_SIGNALER,
+    B_EN_LIGNE, // chantier 4
+    B_EN_LOCAL,
+    B_PARTIE    // parameter2 : indice de la partie trouvée
 };
 
 static void clic(const generic_button *b);
 
 // Boutons visibles de l'accueil, refaits à chaque image (ils dépendent du mode choisi).
-static generic_button boutons_accueil[10];
+static generic_button boutons_accueil[16];
 static unsigned int nb_accueil;
 
 static generic_button boutons_session[2 + BRUTUS_JOUEURS_MAX + CHAT_LIGNES + 3];
@@ -591,6 +635,9 @@ static int versus_choisi(void)
 
 static void ajouter_accueil(int x, int y, int w, int h, int parametre)
 {
+    if (nb_accueil >= sizeof(boutons_accueil) / sizeof(boutons_accueil[0])) {
+        return;
+    }
     generic_button *b = &boutons_accueil[nb_accueil++];
     b->x = x;
     b->y = y;
@@ -605,6 +652,11 @@ static void ajouter_accueil(int x, int y, int w, int h, int parametre)
 static void preparer_boutons_accueil(void)
 {
     nb_accueil = 0;
+    if (etat.disponible && etat.local_disponible) {
+        // Chantier 4 : sélecteur « En ligne » / « En local », à gauche du titre
+        ajouter_accueil(X0 + 16, Y0 + 10, 80, 24, B_EN_LIGNE);
+        ajouter_accueil(X0 + 100, Y0 + 10, 80, 24, B_EN_LOCAL);
+    }
     if (etat.disponible) {
         ajouter_accueil(X0 + 96, 122, 120, 24, B_MODE_COOP);
         ajouter_accueil(X0 + 224, 122, 120, 24, B_MODE_VERSUS);
@@ -625,6 +677,14 @@ static void preparer_boutons_accueil(void)
             ajouter_accueil(X0 + 192, 214, 160, 26, B_NOUVELLE);
             ajouter_accueil(X0 + 360, 214, 160, 26, B_CHARGER);
         }
+        if (etat.reseau_local) {
+            // Parties trouvées sur le réseau : une par bouton (toute la largeur s'il n'y en a qu'une)
+            int largeur = etat.nb_parties > 1 ? 244 : 496;
+            for (int i = 0; i < etat.nb_parties; i++) {
+                ajouter_accueil(X0 + 24 + i * 252, 284, largeur, 24, B_PARTIE);
+                boutons_accueil[nb_accueil - 1].parameter2 = i;
+            }
+        }
         ajouter_accueil(X0 + 352, 316, 168, 26, B_REJOINDRE);
     }
     ajouter_accueil(X0 + LARGEUR - 184, BAS, 160, 26, B_RETOUR);
@@ -633,6 +693,8 @@ static void preparer_boutons_accueil(void)
 static const char *libelle_accueil(int p, char *tampon, size_t taille)
 {
     switch (p) {
+        case B_EN_LIGNE: return "En ligne";
+        case B_EN_LOCAL: return "En local";
         case B_MODE_COOP: return "Coop";
         case B_MODE_VERSUS: return "Versus";
         case B_COMBAT: return etat.combat ? "Activé" : "Désactivé";
@@ -652,9 +714,15 @@ static void dessiner_boutons_accueil(void)
     for (unsigned int i = 0; i < nb_accueil; i++) {
         const generic_button *b = &boutons_accueil[i];
         char tampon[40];
+        if (b->parameter1 == B_PARTIE) {
+            button_border_draw(b->x, b->y, b->width, b->height, etat.focus == i + 1);
+            text_draw_ellipsized(t(etat.parties[b->parameter2]), b->x + 8, b->y + 6, b->width - 16, FONT_NORMAL_BLACK, 0);
+            continue;
+        }
         const char *libelle = libelle_accueil(b->parameter1, tampon, sizeof(tampon));
         int choisi = (b->parameter1 == B_MODE_COOP && !versus_choisi()) ||
-            (b->parameter1 == B_MODE_VERSUS && versus_choisi());
+            (b->parameter1 == B_MODE_VERSUS && versus_choisi()) ||
+            (b->parameter1 == B_EN_LIGNE && !etat.reseau_local) || (b->parameter1 == B_EN_LOCAL && etat.reseau_local);
         if (choisi) {
             // Mode choisi : bouton enfoncé, comme un sélecteur à deux positions
             button_border_draw(b->x, b->y, b->width, b->height, 1);
@@ -783,7 +851,10 @@ static void dessiner_accueil(void)
     dessiner_boite(&boite_pseudo, etat.saisie == 3);
     text_draw_multiline(t("Ton nom pour les autres joueurs (20 caractères)."), X0 + 352, 68, LARGEUR - 376, 0,
         FONT_SMALL_PLAIN, COLOR_BLACK);
-    text_draw_multiline(t("Chacun a besoin de ses propres fichiers du jeu et garde son onglet visible (un onglet masqué "
+    text_draw_multiline(t(etat.reseau_local ?
+        "Chacun a besoin de ses propres fichiers du jeu. En local : tous sur le même réseau (box, partage de connexion "
+        "du téléphone ou câble)." :
+        "Chacun a besoin de ses propres fichiers du jeu et garde son onglet visible (un onglet masqué "
         "ralentit tout le monde)."), X0 + 24, 398, LARGEUR - 220, 0, FONT_SMALL_PLAIN, COLOR_BLACK);
 
     text_draw(t("Créer une partie"), X0 + 24, 102, FONT_NORMAL_BLACK, 0);
@@ -818,9 +889,17 @@ static void dessiner_accueil(void)
     }
 
     text_draw(t("Rejoindre une partie"), X0 + 24, 268, FONT_NORMAL_BLACK, 0);
-    text_draw_multiline(t("Entre le code de 6 caractères donné par l'hôte. Tu peux rester au menu : tu recevras sa ville."),
-        X0 + 24, 288, LARGEUR - 48, 0, FONT_SMALL_PLAIN, COLOR_BLACK);
-    text_draw(t("Code :"), X0 + 112, 325, FONT_NORMAL_BLACK, 0);
+    if (etat.reseau_local) {
+        // Chantier 4 : les parties du réseau sont des boutons (dessinés plus bas) ; le code sert de secours
+        if (!etat.nb_parties) {
+            text_draw(t("Recherche des parties sur ce réseau..."), X0 + 24, 290, FONT_NORMAL_PLAIN, COLOR_FONT_LIGHT_GRAY);
+        }
+        text_draw(t("Ou avec son code :"), X0 + 24, 325, FONT_NORMAL_BLACK, 0);
+    } else {
+        text_draw_multiline(t("Entre le code de 6 caractères donné par l'hôte. Tu peux rester au menu : tu recevras sa ville."),
+            X0 + 24, 288, LARGEUR - 48, 0, FONT_SMALL_PLAIN, COLOR_BLACK);
+        text_draw(t("Code :"), X0 + 112, 325, FONT_NORMAL_BLACK, 0);
+    }
 
     if (etat.texte[0]) {
         dessiner_texte_borne(etat.texte, ZONE_ACCUEIL, etat.phase == BRUTUS_MENU_ERREUR ? COLOR_FONT_RED : COLOR_BLACK);
@@ -1015,6 +1094,22 @@ static void clic(const generic_button *b)
     switch (b->parameter1) {
         case B_RETOUR:
             fermer();
+            break;
+        case B_EN_LIGNE:
+            if (etat.reseau_local) {
+                etat.reseau_local = 0;
+                demander(BRUTUS_MENU_RESEAU, 0, 0);
+            }
+            break;
+        case B_EN_LOCAL:
+            if (!etat.reseau_local) {
+                etat.reseau_local = 1;
+                etat.nb_parties = 0;
+                demander(BRUTUS_MENU_RESEAU, 1, 0);
+            }
+            break;
+        case B_PARTIE:
+            demander(BRUTUS_MENU_REJOINDRE_PARTIE, b->parameter2, 0);
             break;
         case B_MODE_COOP:
             if (!mode_impose()) {

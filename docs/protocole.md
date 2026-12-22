@@ -43,7 +43,7 @@ En local : `ws://127.0.0.1:8787/creer?version=1`. En ligne (depuis M13) : `wss:/
 - **Numéros** : dans l'ordre d'arrivée. Joueur 0 = l'hôte (créateur), puis 1, 2, 3. Un joueur parti **garde sa place** et revient avec son jeton. Seul l'hôte peut libérer une place (expulsion, voir plus bas) ; le prochain arrivant prend alors la plus petite place libre.
 - **Arrivées simultanées** : le numéro et le jeton sont attribués sans aucune attente entre la décision et l'acceptation de la connexion : deux invités qui arrivent en même temps reçoivent deux places distinctes, et chaque jeton ramène à la place annoncée avec lui.
 - **Jeton** : 32 caractères hexadécimaux (128 bits aléatoires), propre au joueur et au salon. Il passe dans l'URL (il peut donc apparaître dans les journaux Cloudflare : acceptable ici, il ne protège qu'une place de jeu). À garder côté client **dès la bienvenue** dans `sessionStorage` (survit au rechargement de l'onglet) : sinon un rechargement fait perdre la place, et le salon paraît plein.
-- **Origine** : acceptées `https://brutus.ivwi.fr`, `http(s)://localhost` et `http(s)://127.0.0.1` (tous ports). Une autre origine reçoit un HTTP 403 avant toute connexion. Sans en-tête `Origin` (client hors navigateur : démo Node, tests), la connexion est acceptée : un tel client peut de toute façon mettre l'origine qu'il veut. La vérification protège les joueurs contre une page d'un autre site ouverte dans leur navigateur, **pas contre l'abus** (voir « Limites »).
+- **Origine** : acceptées `https://brutus.ivwi.fr`, `brutus://jeu` (la page dans l'application pour ordinateur, chantier 4 : `ORIGINE_APPLICATION`), `http(s)://localhost` et `http(s)://127.0.0.1` (tous ports). Une autre origine reçoit un HTTP 403 avant toute connexion. Sans en-tête `Origin` (client hors navigateur : démo Node, tests), la connexion est acceptée : un tel client peut de toute façon mettre l'origine qu'il veut. La vérification protège les joueurs contre une page d'un autre site ouverte dans leur navigateur, **pas contre l'abus** (voir « Limites »).
 
 ### Refus
 
@@ -274,7 +274,41 @@ Le client garde le rapport sous 60 000 octets (il retire les lignes les plus anc
 
 **Quotas** (chantier 3) : le salon compte lui-même ses rapports (champ `rapports` de son état, action interne `rapport` du Durable Object) ; un salon qui n'existe pas répond 404. Un quota global de `RAPPORTS_PAR_JOUR` (200) par jour UTC est tenu par une instance spéciale du Durable Object, nommée `~quota-rapports` (jamais un code de salon valide, action interne `quota-rapport`). L'offre gratuite de KV permet 1 000 écritures par jour : même un abus ne l'épuise pas. `RAPPORTS.list` n'est plus utilisé.
 
+**Rapports différés d'une partie « En local »** (fusion des chantiers 3 et 4) : l'application les garde chez l'hôte, puis les envoie au relais en ligne quand internet revient, avec l'origine `brutus://jeu` et `enLocal: true`. Le relais en ligne ne connaît pas leur salon : il ne l'exige pas pour eux, mais exige l'origine de l'application (403 sinon) et tient un quota du jour à part, 50 au plus (`RAPPORTS_LOCAUX_PAR_JOUR`), qui ne prend rien aux 200 des parties en ligne.
+
 **Rangement** : clé `r:<code>:<date ISO>:<8 chiffres hexadécimaux au hasard>`, gardée 30 jours (`RAPPORT_DUREE_S`). Constantes dans `src/protocole.js`. Le joueur voit le résultat : dans l'alerte (« Envoi du rapport… », puis « Un rapport a été envoyé automatiquement. » ou « Le rapport n'a pas pu être envoyé. » ; envoi abandonné après 15 s) et sur le bouton (« Merci, rapport envoyé » ou « Envoi impossible »).
+
+## Relais local, découverte et code court (application pour ordinateur, chantier 4)
+
+Pour une partie **« En local »**, l'application de l'hôte fait tourner **le code de ce relais** (`serveur-multi/src`,
+copié tel quel dans `application/genere/serveur-multi/` par `application/outils/construire.mjs`, seule la ligne
+`import … from "cloudflare:workers"` est redirigée) sur une imitation du runtime Cloudflare
+(`application/src/relais/runtime-cloudflare.js` : Durable Object par salon avec file d'événements, stockage,
+alarmes, WebSockets en hibernation, KV des rapports dans des fichiers). Les règles sont donc exactement celles du
+relais en ligne : `cd serveur-multi && npm run test:application` joue toute la suite de tests du relais contre le
+relais local. Quand le protocole change (chantier 2), le relais local suit sans rien à recopier.
+
+- **Écoute** : HTTP + WebSocket sur toutes les interfaces, premier port libre de **47800 à 47807**. La page de l'hôte
+  s'y connecte par `ws://127.0.0.1:<port>`, les autres par `ws://<adresse de l'hôte>:<port>`. Origine `brutus://jeu`.
+- **Une seule route en plus** : `GET /local/partie` → `{ code, pseudo, codeLocal }` de la partie annoncée par l'hôte
+  (404 sinon). Sert à rejoindre avec le code court quand l'annonce n'arrive pas.
+- **Rapports** : écrits dans le dossier de l'application de l'hôte (`rapports/`, un `.json` chacun) ; au lancement
+  suivant avec internet, l'application les envoie à `POST /rapport` du relais en ligne (sans en-tête `Origin`).
+  Ceux déjà traités (204, ou refus définitif 400, 413, 429) sont notés dans `rapports/.envoyes`.
+
+**Découverte** : l'hôte annonce sa partie en UDP toutes les secondes sur le port **47809**, au groupe de
+multidiffusion **239.255.47.80** (TTL 1) et en diffusion (255.255.255.255 et la diffusion de chaque interface).
+Paquet JSON de 1 Ko au plus :
+`{ "brutus": 1, "id", "pseudo", "code", "codeLocal", "port", "info", "joueurs", "places", "protocole" }`
+(`id` : 16 caractères hexadécimaux par lancement de l'application). Les autres applications écoutent quand
+« En local » est choisi ; une partie disparaît après 3,5 s sans annonce, et une partie complète n'est pas montrée.
+Fenêtre du jeu : « Partie de <pseudo>, sur ce réseau » (deux au plus).
+
+**Code court** (si l'annonce ne passe pas : multidiffusion bloquée par la box, par exemple) : 6 caractères de
+l'alphabet des codes de salon, qui codent l'adresse IPv4 privée de l'hôte et son port. Classes acceptées :
+10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 (câble direct). Nombre codé :
+`classe × 2^27 + indicePort × 2^24 + bits d'adresse`, écrit en base 31. L'invité décode le code, demande
+`GET /local/partie` à cette adresse et rejoint le salon. Fichier : `application/src/reseau/code-local.js`.
 
 ## État et hibernation
 

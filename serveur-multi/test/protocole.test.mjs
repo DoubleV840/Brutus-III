@@ -38,13 +38,19 @@ describe("protocole (sans port)", () => {
   });
 
   test("origines", () => {
-    for (const o of [null, "https://brutus.ivwi.fr", "http://localhost", "http://localhost:8000", "https://127.0.0.1:5173"]) {
+    for (const o of [null, "https://brutus.ivwi.fr", "http://localhost", "http://localhost:8000", "https://127.0.0.1:5173",
+      "brutus://jeu"]) {
       assert.ok(protocole.origineAcceptee(o), String(o));
     }
     for (const o of ["https://exemple.com", "https://brutus.ivwi.fr.exemple.com", "http://localhost.exemple.com",
-      "http://brutus.ivwi.fr", "https://brutus.ivwi.fr:8443", "null"]) {
+      "http://brutus.ivwi.fr", "https://brutus.ivwi.fr:8443", "null",
+      "brutus://jeu.exemple", "brutus://autre", "https://jeu", "brutus://jeu:8000"]) {
       assert.ok(!protocole.origineAcceptee(o), o);
     }
+  });
+
+  test("origine de l'application pour ordinateur (chantier 4)", () => {
+    assert.equal(protocole.ORIGINE_APPLICATION, "brutus://jeu");
   });
 
   test("codes de salon", () => {
@@ -62,6 +68,9 @@ describe("protocole (sans port)", () => {
     assert.equal(protocole.RAPPORT_DUREE_S, 2592000);
     // Chantier 3 : quota global du jour, tenu par un salon spécial dont le nom n'est jamais un code de salon
     assert.equal(protocole.RAPPORTS_PAR_JOUR, 200);
+    assert.equal(protocole.RAPPORTS_LOCAUX_PAR_JOUR, 50); // rapports différés des parties « En local »
+    assert.notEqual(protocole.NOM_QUOTA_RAPPORTS_LOCAUX, protocole.NOM_QUOTA_RAPPORTS);
+    assert.equal(protocole.codeValide(protocole.NOM_QUOTA_RAPPORTS_LOCAUX), false);
     assert.equal(typeof protocole.NOM_QUOTA_RAPPORTS, "string");
     assert.equal(protocole.codeValide(protocole.NOM_QUOTA_RAPPORTS), false);
     for (const motif of ["recuperation-abandonnee", "signalement"]) {

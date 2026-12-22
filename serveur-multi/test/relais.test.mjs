@@ -174,6 +174,28 @@ describe("relais Brutus III", () => {
     assert.match(rep.headers.get("vary") || "", /Origin/);
   });
 
+  // Fusion des chantiers 3 et 4 : rapport d'une partie « En local », gardé chez l'hôte puis envoyé par l'application
+  // quand internet revient. Son salon n'existe que sur le relais local : pas de salon exigé ici, mais l'origine de
+  // l'application, et un quota du jour à part (les parties en ligne gardent le leur).
+  test("rapport différé d'une partie « En local » : rangé sans salon, origine de l'application exigée", async () => {
+    const r = { code: "MNPA22", version: "test", motif: "signalement", lignes: [], enLocal: true };
+    assert.equal((await envoyerRapport(r, "brutus://jeu")).status, 204);
+    assert.equal((await envoyerRapport(r, "https://brutus.ivwi.fr")).status, 403);
+    assert.equal((await envoyerRapport(r, null)).status, 403);
+  });
+
+  test("rapports « En local » : 50 par jour, sans toucher aux rapports des parties en ligne", async () => {
+    const r = { code: "MNPB22", version: "test", motif: "signalement", lignes: [], enLocal: true };
+    let ranges = 0;
+    for (let i = 0; i < 60; i++) {
+      if ((await envoyerRapport(r, "brutus://jeu")).status === 204) ranges++;
+    }
+    assert.ok(ranges <= 50, `${ranges} rapports « En local » rangés`);
+    assert.equal((await envoyerRapport(r, "brutus://jeu")).status, 429);
+    const { code } = await salonADeux();
+    assert.equal((await envoyerRapport({ code, version: "test", motif: "signalement", lignes: [] })).status, 204);
+  });
+
   test("rapport de partie : corps en flux sans content-length, trop gros (413)", async () => {
     const morceau = new TextEncoder().encode("x".repeat(10000));
     let n = 0;
@@ -507,6 +529,7 @@ describe("relais Brutus III", () => {
     assert.equal(await poignee("/creer?version=2", "http://127.0.0.1:8000"), 101);
     assert.equal(await poignee("/creer?version=2", "https://brutus.ivwi.fr"), 101);
     assert.equal(await poignee("/creer?version=2", null), 101);
+    assert.equal(await poignee("/creer?version=2", "brutus://jeu"), 101); // chantier 4 : application pour ordinateur
     assert.equal(await poignee("/creer?version=2", "https://exemple.com"), 403);
     assert.equal(await poignee("/creer?version=2", "https://brutus.ivwi.fr.exemple.com"), 403);
     assert.equal(await poignee("/rejoindre/ABCDEF?version=2", "http://localhost.exemple.com"), 403);

@@ -1,0 +1,83 @@
+{
+  "name": "brutus-iii",
+  "productName": "Brutus III",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Brutus III pour ordinateur : la page du jeu, le dossier Caesar III de l'ordinateur et le multijoueur « En local »",
+  "license": "AGPL-3.0-or-later",
+  "author": "Brutus III",
+  "homepage": "https://github.com/DoubleV840/Brutus-III",
+  "type": "module",
+  "main": "src/principal.js",
+  "scripts": {
+    "construire": "node outils/construire.mjs",
+    "pretest": "node outils/construire.mjs --sans-page",
+    "test": "node --test --test-timeout=60000 test/",
+    "test:sans-port": "node --test --test-timeout=60000 --test-skip-pattern=\"^port :\" test/",
+    "demarrer": "node outils/construire.mjs && electron .",
+    "emballer:mac": "node outils/construire.mjs && electron-builder --mac && node outils/verifier-paquet.mjs",
+    "emballer:win": "node outils/construire.mjs && electron-builder --win && node outils/verifier-paquet.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@electron/asar": "3.4.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1"
+  },
+  "build": {
+    "appId": "fr.ivwi.brutus",
+    "productName": "Brutus III",
+    "directories": {
+      "output": "dist",
+      "buildResources": "ressources"
+    },
+    "files": [
+      "src/**",
+      "genere/page/**",
+      "genere/serveur-multi/**",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asar": true,
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "ressources/icone.png",
+      "category": "public.app-category.strategy-games",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Brutus III cherche les parties « En local » sur ce réseau et accueille celles que tu crées."
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "ressources/icone.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Brutus III"
+    },
+    "artifactName": "Brutus-III-${version}-${os}-${arch}.${ext}"
+  }
+}

@@ -78,12 +78,16 @@ export const MESSAGES = {
   "reserve-a-l-hote": "Seul l'hôte (joueur 0) peut faire cette demande.",
 };
 
+// Chantier 4 (12/2026) : origine de la page dans l'application pour ordinateur (Electron, protocole brutus://jeu).
+export const ORIGINE_APPLICATION = "brutus://jeu";
+
 export function origineAcceptee(origine) {
   // Pas d'en-tête Origin : client hors navigateur (démo Node, tests). Un tel client peut
   // de toute façon mettre l'origine qu'il veut ; la vérification protège les joueurs contre
   // une page d'un autre site ouverte dans leur navigateur, pas contre l'abus (voir M13).
   if (origine === null) return true;
   if (origine === "https://brutus.ivwi.fr") return true;
+  if (origine === ORIGINE_APPLICATION) return true;
   return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(origine);
 }
 
@@ -106,6 +110,11 @@ export const RAPPORT_DUREE_S = 2592000;
 // par une instance spéciale du Durable Object, dont le nom n'est jamais un code de salon valide.
 export const RAPPORTS_PAR_JOUR = 200;
 export const NOM_QUOTA_RAPPORTS = "~quota-rapports";
+// Rapports différés d'une partie « En local » (chantier 4) : gardés chez l'hôte, envoyés par l'application quand
+// internet revient, marqués `enLocal: true`. Leur salon n'existe que sur le relais local de l'hôte : pas de salon
+// exigé, mais l'origine de l'application et un quota du jour à part, qui ne prend rien aux parties en ligne.
+export const RAPPORTS_LOCAUX_PAR_JOUR = 50;
+export const NOM_QUOTA_RAPPORTS_LOCAUX = "~quota-rapports-locaux";
 export const MOTIFS_RAPPORT = new Set(["divergences", "recuperation-abandonnee", "signalement"]);
 
 export function rapportValide(objet) {
@@ -113,6 +122,7 @@ export function rapportValide(objet) {
   if (typeof objet.code !== "string" || !codeValide(objet.code)) return { ok: false, erreur: "code de salon invalide" };
   if (typeof objet.version !== "string") return { ok: false, erreur: "version attendue" };
   if (!MOTIFS_RAPPORT.has(objet.motif)) return { ok: false, erreur: "motif inconnu" };
+  if (objet.enLocal !== undefined && typeof objet.enLocal !== "boolean") return { ok: false, erreur: "enLocal : booléen attendu" };
   if (!Array.isArray(objet.lignes) || objet.lignes.some((l) => typeof l !== "string")) {
     return { ok: false, erreur: "lignes : tableau de textes attendu" };
   }

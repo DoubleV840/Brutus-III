@@ -13,6 +13,7 @@ import {
   ALPHABET_CODE, DEST_AUTRES, DEST_TOUS, ESSAIS_CREATION, FERMETURE, INFO_MAX, LONGUEUR_CODE, MESSAGES, nettoyerPseudo,
   TAILLE_ENTETE, TAILLE_MAX_MESSAGE, TYPE, TYPES_CONNUS, TYPES_POUR_TOUS, TYPES_POUR_UN, VERSION_PROTOCOLE,
   RAPPORT_DUREE_S, RAPPORT_TAILLE_MAX, RAPPORTS_PAR_SALON, RAPPORTS_PAR_JOUR, NOM_QUOTA_RAPPORTS,
+  RAPPORTS_LOCAUX_PAR_JOUR, NOM_QUOTA_RAPPORTS_LOCAUX, ORIGINE_APPLICATION,
   codeValide, origineAcceptee, rapportValide,
 } from "./protocole.js";
 
@@ -160,12 +161,21 @@ async function recevoirRapport(requete, env) {
     return repondre(400, valide.erreur);
   }
   try {
-    // Le salon d'abord (404 s'il n'existe pas, 429 s'il a déjà ses 5 rapports), puis le quota du jour.
-    const salon = await demanderSalon(env, objet.code, "rapport");
-    if (salon.status !== 200) {
-      return repondre(salon.status, salon.status === 404 ? "Salon inconnu." : "Assez de rapports pour ce salon.");
+    let quota;
+    if (objet.enLocal === true) {
+      // Partie « En local » (application pour ordinateur) : salon inconnu ici, quota du jour à part.
+      if (origine !== ORIGINE_APPLICATION) {
+        return repondre(403, "Origine refusée.");
+      }
+      quota = await demanderSalon(env, NOM_QUOTA_RAPPORTS_LOCAUX, "quota-rapport?max=" + RAPPORTS_LOCAUX_PAR_JOUR);
+    } else {
+      // Le salon d'abord (404 s'il n'existe pas, 429 s'il a déjà ses 5 rapports), puis le quota du jour.
+      const salon = await demanderSalon(env, objet.code, "rapport");
+      if (salon.status !== 200) {
+        return repondre(salon.status, salon.status === 404 ? "Salon inconnu." : "Assez de rapports pour ce salon.");
+      }
+      quota = await demanderSalon(env, NOM_QUOTA_RAPPORTS, "quota-rapport?max=" + RAPPORTS_PAR_JOUR);
     }
-    const quota = await demanderSalon(env, NOM_QUOTA_RAPPORTS, "quota-rapport");
     if (quota.status !== 200) {
       return repondre(429, "Assez de rapports pour aujourd'hui.");
     }
@@ -285,7 +295,8 @@ export class Salon extends DurableObject {
         q.jour = jour;
         q.n = 0;
       }
-      if (q.n >= RAPPORTS_PAR_JOUR) {
+      const max = Math.min(RAPPORTS_PAR_JOUR, Number(url.searchParams.get("max")) || RAPPORTS_PAR_JOUR);
+      if (q.n >= max) {
         return new Response(null, { status: 429 });
       }
       q.n++;
