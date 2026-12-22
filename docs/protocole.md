@@ -1,4 +1,6 @@
-# Protocole du relais multijoueur (version 1)
+# Protocole du relais multijoueur (version 2)
+
+> **Version 2 (chantier 2, 12/2026)** : flux de jeu numéroté, type `CONNEXION` (connexion directe entre joueurs), sauvegarde compressée. Voir « Protocole 2 » plus bas. Les numéros de version dans les exemples ci-dessous valent désormais `2`.
 
 Code : `serveur-multi/src/index.js` (Cloudflare Worker + un Durable Object `Salon` par salon) ; constantes et règles pures dans `serveur-multi/src/protocole.js` (le module principal ne doit exporter que `default` et `Salon`, sinon workerd refuse de charger le Worker).
 Client de référence (tests, démo) : `serveur-multi/client/client.mjs`.
@@ -36,7 +38,7 @@ annonces) porte son `pseudo` (chaîne vide si aucun). Une place libérée puis r
 
 En local : `ws://127.0.0.1:8787/creer?version=1`. En ligne (depuis M13) : `wss://brutus-relais.brutus-iii-serveur-multi.workers.dev/creer?version=1`.
 
-- **Version** : le paramètre `version` est obligatoire et doit valoir `1`. Sinon (absent ou autre), refus `version`.
+- **Version** : le paramètre `version` est obligatoire et doit valoir `2` (depuis le chantier 2 ; `1` avant). Sinon (absent ou autre), refus `version` ; la page affiche « Une nouvelle version du jeu est en ligne : rechargez la page. »
 - **Code de salon** : 6 caractères parmi `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (ni `0`/`O`, ni `1`/`I`/`L`), soit 31⁶ ≈ 887 millions de codes. Tiré au hasard (`crypto.getRandomValues`, sans biais) ; en cas de collision avec un salon existant, un autre code est tiré.
 - **Numéros** : dans l'ordre d'arrivée. Joueur 0 = l'hôte (créateur), puis 1, 2, 3. Un joueur parti **garde sa place** et revient avec son jeton. Seul l'hôte peut libérer une place (expulsion, voir plus bas) ; le prochain arrivant prend alors la plus petite place libre.
 - **Arrivées simultanées** : le numéro et le jeton sont attribués sans aucune attente entre la décision et l'acceptation de la connexion : deux invités qui arrivent en même temps reçoivent deux places distinctes, et chaque jeton ramène à la place annoncée avec lui.
@@ -49,7 +51,7 @@ Un navigateur ne peut pas lire le statut HTTP d'un échec de connexion WebSocket
 
 | `code` (JSON) | Fermeture | Quand |
 |---|---|---|
-| `version` | 4000 | `version` absente ou différente de 1 |
+| `version` | 4000 | `version` absente ou différente de 2 |
 | `salon-inconnu` | 4001 | code mal formé, salon jamais créé ou fermé |
 | `salon-plein` | 4002 | toutes les places sont prises (même si un joueur est déconnecté : sa place est gardée) |
 | `jeton-invalide` | 4003 | jeton inconnu dans ce salon (autre salon, ou place libérée par l'hôte) |
@@ -141,6 +143,7 @@ Un message à un joueur absent (pas encore arrivé ou déconnecté) est perdu sa
 | `0x12` | `PRESENCE` | libre (le client : `0xFE`) | 0 | vue et curseur de l'émetteur, 24 octets (M7) |
 | `0x13` | `SIGNAL` | libre (le client : `0xFF`) | 0 | `i32` case de la carte signalée (M7) |
 | `0x14` | `PRET` | libre (le client : `0xFF`) | 0 | `u8` 1 prêt, 0 pas prêt (lobby) |
+| `0x15` | `CONNEXION` | **un joueur obligatoire** (ni `0xFF` ni `0xFE`) | 0 | signalisation de la connexion directe, JSON UTF-8 (protocole 2, voir plus bas) |
 
 `TOUR`, `VITESSE` et `EMPREINTE` doivent aller à tout le salon, émetteur compris : un tour envoyé à un seul joueur, ou sans écho à l'émetteur, désynchroniserait la partie sans aucune erreur. Le serveur refuse donc tout autre `dest` (`destinataire-interdit`).
 
@@ -210,6 +213,22 @@ Exemple (en-tête, puis les 12 premiers octets du premier morceau) :
 05 00 FE 00  10 27 00 00    SAUVEGARDE, hôte, à tous sauf lui, tick 10000
 07 00 00 00  00 90 01 00  00 00 00 00   transfert 7, taille 102 400, position 0
 ```
+
+## Protocole 2 (chantier 2, 12/2026) : réseau moyen, connexion directe
+
+**Flux numéroté.** Les données de `TOUR`, `VITESSE` et `EMPREINTE` commencent par un `u32` : le numéro d'ordre du message chez son émetteur, remis à 0 à chaque époque. Le client se livre ses propres messages au moment de l'envoi (il n'attend plus l'écho du relais), ignore un numéro déjà vu (doublon) et range un numéro en avance (désordre, 64 au plus) jusqu'à ce que le trou soit comblé. Un message d'une autre époque est ignoré sans être compté comme vu. Le relais ne lit pas ce numéro : il continue d'exiger `dest = 0xFF` et de renvoyer ces messages à tous, émetteur compris (l'écho sert de copie de secours).
+
+**Délai d'entrée adaptatif.** Chaque client règle lui-même son avance D (en groupes de 5 ticks) sur les allers-retours `PING` mesurés : `D = plafond((moyenne/2 + max(20 ms, durée d'un groupe, 2 écarts-types)) / durée d'un groupe)`, entre 2 et 600 ms de jeu. D monte tout de suite et baisse d'un groupe au plus toutes les 5 s. Un `TOUR` est accepté jusqu'à 97 groupes en avance.
+
+**Cadence souple.** Quand le client n'a plus aucun groupe complet d'avance, ses ticks durent 20 % de plus : le joueur en avance recule doucement au lieu de jouer par à-coups.
+
+**Coupures.** Ping du relais toutes les 5 s, connexion jugée morte après 15 s sans message, « En attente de <nom> depuis <n> s » après 3 s sans progrès. La page retente tout de suite quand le réseau revient (`online`) ou que l'onglet redevient visible.
+
+**Connexion directe (WebRTC).** Pour chaque paire de joueurs, celui de plus petit numéro ouvre un canal de données (fiable, ordonné, nommé `brutus`). L'offre, la réponse et les candidats passent par le relais dans des messages `CONNEXION` adressés à l'autre joueur : `{"n": <numéro de négociation>, "s": <signal>}`. Serveur STUN : `stun:stun.cloudflare.com:3478` ; pas de serveur TURN. Une fois le canal ouvert, `TOUR`, `VITESSE`, `EMPREINTE`, `PING` et `PRESENCE` partent **aussi** par lui (en-tête de 8 octets identique, l'émetteur étant réécrit par le destinataire avec le numéro du pair) ; le premier arrivé sert, le flux numéroté écarte l'autre. `SAUVEGARDE`, `CHAT`, `SIGNAL`, `PRET` et la session restent sur le relais. Le relais reste donc le chemin de référence : si le canal se ferme, rien n'est perdu. Une négociation restée sans réponse 10 s est abandonnée et relancée. La fenêtre Multijoueur affiche le chemin de chaque joueur : « 120 ms (direct) » ou « 120 ms (relais) ».
+
+**Sauvegarde compressée.** Le préfixe de la `SAUVEGARDE` passe en version 2 : « BR3S », version (2), **drapeaux** (bit 0 : sauvegarde compressée), époque, nombre de joueurs, leurs numéros, vitesse (`u16`), pause (`u8`), puis, si compressée, la taille d'origine (`u32`) et les octets deflate (niveau 6, bibliothèque fflate 0.8.4, MIT, `web/fflate.js`). La sauvegarde n'est compressée que si l'on y gagne plus de 10 % ; une sauvegarde de plus de 8 Mo une fois décompressée, ou dont la taille ne correspond pas à celle annoncée, est refusée. Sur Lugdunum : 71 311 octets → environ 36 500.
+
+**Déploiement.** La page et le relais changent de version ensemble : page en protocole 2 + relais en protocole 1 (ou l'inverse) = refus `version` à la connexion. Après la fusion sur `main` (qui publie la page), déployer le relais tout de suite : `cd serveur-multi && npm test && npx wrangler deploy`.
 
 ## Ordre garanti
 
