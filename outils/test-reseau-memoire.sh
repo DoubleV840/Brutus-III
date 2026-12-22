@@ -37,6 +37,7 @@ cd "$RACINE"
 PRODUCTION=""
 VERSUS=""
 INTERFACE=""
+RESEAU_DIRECT="" # chantier 2 : --reseau=MOY:GIGUE et --direct, passés tels quels au test
 JOUEURS=2
 POSITIONNELS=()
 for ARG in "$@"; do
@@ -48,6 +49,8 @@ for ARG in "$@"; do
     VERSUS="--versus"
   elif [ "$ARG" = "--interface" ]; then
     INTERFACE="--interface"
+  elif [[ "$ARG" =~ ^--reseau=[0-9]+(:[0-9]+)?$ ]] || [ "$ARG" = "--direct" ]; then
+    RESEAU_DIRECT="$RESEAU_DIRECT $ARG"
   else
     POSITIONNELS+=("$ARG")
   fi
@@ -145,4 +148,4 @@ done
 echo "== Test : $TICKS ticks, carte $CARTE, $JOUEURS joueurs"
 node "$RACINE/outils/test-reseau-memoire.mjs" --ticks "$TICKS" --carte "$CARTE" \
   --depart "$DEPART" --jeu "$JEU" --module "$BUILD/augustus.js" --rapport "$RAPPORT_FICHIER" \
-  --journaux "$JOURNAUX" $EXTRA
+  --journaux "$JOURNAUX" $EXTRA $RESEAU_DIRECT

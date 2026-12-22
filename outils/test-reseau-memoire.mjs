@@ -625,7 +625,9 @@ function coupureSilencieuse(client) {
     relais.silence(client.s().conn._c);
   }
 }
-const respirer = () => (TEMPS_REEL ? new Promise((r) => setTimeout(r, 2)) : Promise.resolve());
+// Chantier 2 : avec --reseau ou --direct, les délais du réseau simulé se comptent en vraies millisecondes : la boucle
+// doit laisser passer le temps (sinon les attentes comptées en tours finissent avant la première réponse du relais).
+const respirer = () => (TEMPS_REEL || RESEAU || DIRECT ? new Promise((r) => setTimeout(r, 2)) : Promise.resolve());
 
 function lireJournal(chemin) {
   const cmds = [];
@@ -1294,13 +1296,17 @@ async function principal() {
     const res = {};
     const ATT = PROD ? 25000 : 10000; // l'attente (« en attente de… ») s'affiche après 3 s en production (10 s avant le chantier 2)
     const enJeu = () => clients().every((c) => c.s().actif && c.lock.etat().phase === 'jeu' && c.s().epoque === hote.s().epoque);
-    async function attendre(cond, msMax) {
+    // assez (facultatif) : on cesse d'attendre dès qu'il est vrai (par exemple assez de temps de jeu écoulé).
+    async function attendre(cond, msMax, assez) {
       const t0 = performance.now();
       let n = 0;
       while (performance.now() - t0 < msMax) {
         pomperTout();
         if (cond()) {
           return true;
+        }
+        if (assez && assez()) {
+          return false;
         }
         if (TEMPS_REEL) {
           await respirer();
@@ -1559,7 +1565,11 @@ async function principal() {
           await poser('construire', [6, a, b, c, d, 0, 0, 0, 0]); // mur sur la ligne
         }
       }
-      const vu = separables && await attendre(() => clients().every((c) => c.M.ccall('brutus_reseau_test_route_rome', 'number', [], []) & 6), 60000);
+      // Le message « obstruée » vient après quelques jours de jeu : avec --reseau, le jeu avance moins vite, on attend
+      // donc aussi en temps de jeu (6000 ticks), plus seulement 60 s.
+      const tMurs = hote.tick();
+      const vu = separables && await attendre(() => clients().every((c) => c.M.ccall('brutus_reseau_test_route_rome', 'number', [], []) & 6),
+        RESEAU ? 300000 : 60000, RESEAU ? () => hote.tick() > tMurs + 6000 : undefined);
       const apres = clients().map((c) => c.M.ccall('brutus_reseau_test_route_rome', 'number', [], []));
       const t1 = hote.tick();
       const continue_ = await attendre(() => hote.tick() > t1 + 500 && enJeu(), 60000);
