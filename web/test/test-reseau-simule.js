@@ -25,7 +25,7 @@ test('latence nulle : 2 joueurs, 60 s de jeu à 100 %, aucune divergence, aucun 
   for (const f of m.fractionBloquee) assert.ok(f < 0.01, resume(m));
 });
 
-test('150 ± 50 ms d\'aller-retour vers le relais : fluide', { todo: 'chantier 2, tâche 3 (délai adaptatif)' }, () => {
+test('150 ± 50 ms d\'aller-retour vers le relais : fluide', { todo: 'chantier 2, tâche 4 (cadence souple : le joueur en avance doit ralentir)' }, () => {
   const r = creerReseau({ joueurs: 2, latenceMs: 150, gigueMs: 50, graine: 2 });
   r.avancer(120000);
   const m = r.mesures();
@@ -35,7 +35,7 @@ test('150 ± 50 ms d\'aller-retour vers le relais : fluide', { todo: 'chantier 2
   for (const f of m.fractionBloquee) assert.ok(f < 0.02, resume(m));
 });
 
-test('300 ms d\'aller-retour : la partie avance sans « en attente »', { todo: 'chantier 2, tâche 3 (délai adaptatif)' }, () => {
+test('300 ms d\'aller-retour : la partie avance sans « en attente »', () => {
   const r = creerReseau({ joueurs: 2, latenceMs: 300, gigueMs: 0, graine: 3 });
   r.avancer(60000);
   const m = r.mesures();
@@ -98,4 +98,76 @@ test('refus de version : message clair pour le joueur', () => {
   const e = lock.etat();
   assert.match(e.texte, /nouvelle version du jeu est en ligne/);
   assert.match(e.texte, /rechargez la page/);
+});
+
+// ---------------------------------------------------------------- tâche 3 : délai d'entrée adaptatif
+
+const G = 5;
+function dMax(pct) {
+  return Math.ceil(600 / (LS.msParTick(pct) * G));
+}
+
+test('latence nulle : D reste à 2', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 0, graine: 7 });
+  r.avancer(30000);
+  assert.deepEqual(r.mesures().D, [2, 2]);
+});
+
+test('D redescend lentement quand le réseau s\'améliore', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 300, gigueMs: 0, graine: 8 });
+  r.avancer(30000);
+  const haut = r.mesures().D[0];
+  assert.ok(haut >= 4, 'D devrait monter à 300 ms : ' + haut);
+  r.regler({ latenceMs: 20 });
+  let precedent = haut;
+  for (let i = 0; i < 12; i++) {
+    r.avancer(5000);
+    const d = r.mesures().D[0];
+    assert.ok(precedent - d <= 1, `D descend trop vite : ${precedent} → ${d} en 5 s`);
+    precedent = d;
+  }
+  assert.equal(r.mesures().D[0], 2);
+  assert.equal(r.mesures().divergences, 0);
+});
+
+test('latences différentes selon le joueur : aucune divergence, fluide', { todo: 'chantier 2, tâche 4 (cadence souple : le joueur en avance doit ralentir)' }, () => {
+  const r = creerReseau({ joueurs: 2, graine: 9, latences: { 0: { latenceMs: 20, gigueMs: 0 }, 1: { latenceMs: 250, gigueMs: 40 } } });
+  r.avancer(60000);
+  const m = r.mesures();
+  assert.equal(m.divergences, 0, resume(m));
+  assert.ok(m.etatsIdentiques, resume(m));
+  for (const f of m.fractionBloquee) assert.ok(f < 0.02, resume(m));
+});
+
+test('latence aberrante passagère : D plafonne puis revient', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 60, gigueMs: 10, graine: 10 });
+  r.avancer(20000);
+  r.regler({ latenceMs: 5000, gigueMs: 0 });
+  r.avancer(1000);
+  r.regler({ latenceMs: 60, gigueMs: 10 });
+  let pire = 0;
+  for (let i = 0; i < 20; i++) {
+    r.avancer(1000);
+    pire = Math.max(pire, ...r.mesures().D);
+  }
+  assert.ok(pire <= dMax(100), `D au-delà de 600 ms de jeu : ${pire}`);
+  r.avancer(60000);
+  const m = r.mesures();
+  for (const d of m.D) assert.ok(d <= 3, 'D devrait être revenu : ' + resume(m));
+  assert.equal(m.divergences, 0, resume(m));
+});
+
+test('grande vitesse : D en groupes plus grand à 500 %, toujours sous 600 ms de jeu', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 150, gigueMs: 20, graine: 12 });
+  r.avancer(20000);
+  const a100 = r.mesures().D[0];
+  r.clients[0].moteur.demanderVitesse(3); // 100 → 200 → 300 → 500
+  r.avancer(30000);
+  assert.equal(r.clients[0].moteur.vitesse(), 500);
+  const m = r.mesures();
+  for (const d of m.D) {
+    assert.ok(d > a100, `à 500 % D (${d}) devrait dépasser celui de 100 % (${a100})`);
+    assert.ok(d <= dMax(500), `D (${d}) au-delà de 600 ms de jeu (${dMax(500)} groupes)`);
+  }
+  assert.equal(m.divergences, 0, resume(m));
 });

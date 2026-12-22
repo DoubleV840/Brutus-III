@@ -34,6 +34,13 @@
   // directe) : chacun l'applique dans l'ordre de l'émetteur, une seule fois.
   var FLUX_TAMPON_MAX = 64;
   var MESSAGE_VERSION = "Une nouvelle version du jeu est en ligne : rechargez la page.";
+  // Chantier 2 : délai d'entrée adaptatif. Chaque client règle son avance (s.D, en groupes) sur la latence mesurée
+  // vers les autres joueurs ; o.delai reste le nombre de groupes vides au début d'une époque, le même chez tous.
+  var DELAI_MAX_MS = 600; // avance maximale, en millisecondes de jeu
+  var FENETRE_TOURS = 97; // TOUR acceptés jusqu'à prochain + 96 groupes (2 × 48 + 1), la même chez tous
+  var MARGE_MIN_MS = 20;
+  var ALLERS_RETOURS_GARDES = 10;
+  var BAISSE_DELAI_MS = 5000; // D baisse d'au plus un groupe toutes les 5 s (il monte tout de suite)
   // Préfixe de la SAUVEGARDE (ajouté par ce client devant les octets de la sauvegarde du moteur) :
   // « BR3S », version, époque, nombre de joueurs attendus, leurs numéros, vitesse (u16), pause (u8).
   var MAGIE = [0x42, 0x52, 0x33, 0x53];
@@ -68,7 +75,7 @@
     // M7 (Coop)
     presenceMs: 150, // au plus une présence par 150 ms quand elle change
     presenceMaxMs: 2000, // et au moins une toutes les 2 s
-    latenceMs: 5000, // mesure de latence entre joueurs
+    latenceMs: 1000, // mesure de latence entre joueurs (chantier 2 : sert au délai d'entrée adaptatif)
     chatMax: 50, // lignes de chat gardées
     chatOctets: 400, // longueur maximale d'un message
   };
@@ -610,6 +617,9 @@
       chat: [], // [{id, joueur, texte, signal}] (signal : case de la carte, ou -1)
       chatId: 0,
       latences: {}, // joueur -> ms (aller-retour)
+      allersRetours: {}, // joueur -> derniers allers-retours mesurés (ms), 10 au plus (chantier 2)
+      D: o.delai, // avance propre au client, en groupes (chantier 2)
+      derniereBaisseD: 0,
       pingId: 0,
       dernierPingJoueurs: 0,
       dernierePresence: 0,
@@ -749,6 +759,8 @@
         avisVille: (t < s.avisJusqua && s.avisCourt) || s.alerteCourte,
         chat: s.chat.slice(),
         latences: s.latences,
+        delai: s.D,
+        delaiMs: Math.round(s.D * G * msParTick(s.actif ? moteur.vitesse() : 100)),
         info: s.info,
         lobby: s.lobby && !s.actif,
         pret: s.pret,
@@ -1235,6 +1247,7 @@
 
     function oublierJoueur(j) {
       delete s.latences[j];
+      delete s.allersRetours[j];
       if (moteur.coopOublier) {
         moteur.coopOublier(j);
       }
@@ -1280,6 +1293,11 @@
         var ms = horloge.maintenant() - envoi;
         if (ms >= 0 && ms < 600000) {
           s.latences[m.joueur] = Math.round(ms);
+          var l = s.allersRetours[m.joueur] || (s.allersRetours[m.joueur] = []);
+          l.push(ms);
+          if (l.length > ALLERS_RETOURS_GARDES) {
+            l.shift();
+          }
         }
       }
     }
@@ -1340,6 +1358,46 @@
         v.setUint32(1, ++s.pingId >>> 0, true);
         v.setFloat64(5, t, true);
         envoyerBin(TYPE.PING, 0, d, j);
+      }
+    }
+
+    // Chantier 2 : avance nécessaire pour que nos TOUR arrivent à temps chez le plus lointain des autres joueurs :
+    // un aller simple (moitié de l'aller-retour moyen d'un PING) plus une marge contre la gigue.
+    function delaiVoulu() {
+      var msGroupe = msParTick(s.vitesseCommune ? s.vitesseCommune.pct : moteur.vitesse()) * G;
+      var dMax = Math.max(D, Math.ceil(DELAI_MAX_MS / msGroupe));
+      var besoin = 0;
+      for (var i = 0; i < s.attendus.length; i++) {
+        var l = s.allersRetours[s.attendus[i]];
+        if (s.attendus[i] === s.joueur || !l || !l.length) {
+          continue;
+        }
+        var somme = 0, carres = 0;
+        for (var k = 0; k < l.length; k++) {
+          somme += l[k];
+          carres += l[k] * l[k];
+        }
+        var moyenne = somme / l.length;
+        var ecart = Math.sqrt(Math.max(0, carres / l.length - moyenne * moyenne));
+        besoin = Math.max(besoin, moyenne / 2 + Math.max(MARGE_MIN_MS, 2 * ecart));
+      }
+      return Math.min(dMax, Math.max(D, Math.ceil(besoin / msGroupe)));
+    }
+
+    function ajusterDelai(t) {
+      var voulu = delaiVoulu();
+      var avant = s.D;
+      if (voulu > s.D) {
+        s.D = voulu;
+        s.derniereBaisseD = t;
+      } else if (voulu < s.D && t - s.derniereBaisseD >= BAISSE_DELAI_MS) {
+        s.D--;
+        s.derniereBaisseD = t;
+      } else if (voulu === s.D) {
+        s.derniereBaisseD = Math.max(s.derniereBaisseD, t - BAISSE_DELAI_MS);
+      }
+      if (s.D !== avant) {
+        journal("délai d'entrée : " + s.D + " groupes (" + Math.round(s.D * G * msParTick(moteur.vitesse())) + " ms de jeu)");
       }
     }
 
@@ -1409,7 +1467,7 @@
         return;
       }
       var k = delta / G;
-      if (k < D || k < s.prochain || k >= s.prochain + 2 * D + 1) {
+      if (k < D || k < s.prochain || k >= s.prochain + FENETRE_TOURS) {
         stats.toursIgnores++;
         return;
       }
@@ -1842,7 +1900,7 @@
       if (!s.connecte) {
         return;
       }
-      while (s.envoye < s.prochain + D) {
+      while (s.envoye < s.prochain + s.D) {
         // Seul le premier TOUR de la boucle porte les commandes : la boîte de sortie est vide ensuite.
         var neuves = moteur.sortie();
         var donnees = neuves;
@@ -2175,6 +2233,7 @@
         }
         if (s.actif) {
           lireDemandes();
+          ajusterDelai(t);
           envoyerTours();
           jouer(t);
           envoyerTours();

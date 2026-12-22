@@ -481,6 +481,8 @@ function creerReseau(options) {
     avancer(ms) {
       for (let i = 0; i < ms; i++) pas(true);
     },
+    // Change la latence en cours de partie (pic, réseau qui s'améliore…).
+    regler(reglage) { Object.assign(o, reglage); },
     couper(joueur, ms) { relais.couper(joueur, ms); },
     silence(joueur, ms) { relais.silence(joueur, ms); },
     // Page rechargée : nouveau client (nouveau moteur, état perdu) qui reprend la session gardée.
