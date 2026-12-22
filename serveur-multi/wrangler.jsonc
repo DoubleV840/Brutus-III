@@ -11,10 +11,9 @@
   },
   // Durable Object adossé à SQLite : seul type disponible sur l'offre gratuite.
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Salon"] }],
-  // Chantier 1 (12/2026) : rapports de partie (POST /rapport), rangés 30 jours dans KV. Sans cette liaison,
-  // le relais répond 503 et la page dit « Envoi impossible ». À activer par le fondateur (voir README) :
-  //   npx wrangler kv namespace create RAPPORTS   puis décommenter et coller l'id ci-dessous.
-  // "kv_namespaces": [{ "binding": "RAPPORTS", "id": "<id donné par wrangler>" }],
+  // Chantier 1 (12/2026) : rapports de partie (POST /rapport), rangés 30 jours dans KV (créé le 22/12/2026).
+  // Sans cette liaison, le relais répond 503 et la page dit « Envoi impossible ».
+  "kv_namespaces": [{ "binding": "RAPPORTS", "id": "08f47de61d8a4a40a4539ba300cec211" }],
   "vars": {
     // Nombre maximal de joueurs par salon. Le créateur choisit de 2 à JOUEURS_MAX, 2 par défaut :
     // en Coop, l'hôte choisit 2, 3 ou 4 places dans le menu Multijoueur ; le Versus reste à 2.
