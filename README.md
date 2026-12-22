@@ -134,6 +134,19 @@ BRUTUS_VITESSE=200 bash outils/test-reseau-30min.sh 225000 Lugdunum --production
 
 Le premier lance une compilation wasm pour Node (`build-reseau-wasm/`, quelques minutes la première fois). Le dernier ouvre un port local : à lancer dans ton terminal, pas dans un bac à sable. `--production` garde les délais réels du client (une empreinte tous les 50 groupes, ping 20 s, coupure 45 s) ; rapport dans `build-reseau/rapport-relais-production.txt`. **Code de sortie 3 = test non exécuté** (jeu absent) : ce n'est pas un succès. Un test réussi affiche « RÉSULTAT OK » et sort avec 0. Le scénario (coupures, resynchronisations, panne injectée, rechargement de l'hôte) est décrit dans `docs/determinisme.md`. Depuis le 22/11, il couvre aussi la route de Rome coupée par des murs, une forte latence (300 à 700 ms entre joueurs), une arrivée pendant une resynchronisation et la même partie ouverte dans deux onglets (ces trois derniers avec le relais en mémoire seulement).
 
+## Application pour ordinateur et multijoueur « En local » (chantier 4)
+
+L'application Brutus III pour Mac et Windows (`application/`, Electron) ouvre la même page que le site, lit le jeu
+**directement dans le dossier Caesar III** de l'ordinateur (choisi une fois) et range les sauvegardes dans son
+propre dossier. Son menu **Multijoueur** propose **« En ligne »** (comme le site) et **« En local »** : l'hôte fait
+tourner le relais dans son application (le même code que le relais Cloudflare), les autres voient
+« Partie de <pseudo>, sur ce réseau » et cliquent dessus, ou tapent le code court. Marche sans internet : partage
+de connexion d'un téléphone, box, câble. Chaque joueur garde sa propre copie de Caesar III ; rien n'est transmis.
+
+- Mode d'emploi pour les joueurs (une page) : `docs/mode-emploi-en-local.md`.
+- Construire, tester, emballer (`.app`, `.exe`), publier une version : `application/README.md`.
+- Relais local, découverte et code court : `docs/protocole.md`, section « Relais local ».
+
 ## Versus local (M8, M9)
 
 Deux villes sur la même carte, sur un seul écran : en ville, **Alt+W** fait passer la partie en Versus, puis chaque **Alt+W** fait jouer l'autre ville (trésor, population, bâtiments, messages et demandes de César à elle ; les bâtiments de l'autre ville sont teintés de sa couleur : 1 bleue, 2 rouge). Principe, limites et ce qui reste : `docs/versus.md`. Test automatique : `bash outils/test-versus.sh` (deux bots, déterminisme, sauvegarde et rechargement).
