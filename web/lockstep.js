@@ -1157,9 +1157,11 @@
       s.erreur = null;
       enregistrerSession();
       journal("bienvenue : joueur " + (m.joueur + 1) + ", salon " + m.code + (m.reconnexion ? " (retour)" : ""));
+      // Chantier 3 : « prêt » et version redits à chaque arrivée, aussi en cours de partie : une page rechargée après
+      // une mise en ligne a une autre version, et ce PRET part avant toute sauvegarde, dans le même flux.
+      diffuserPret();
       if (s.lobby) {
-        diffuserPret(); // dans le lobby : rien à récupérer, on redit seulement si l'on est prêt
-        return;
+        return; // dans le lobby : rien à récupérer
       }
       if (!m.reconnexion || m.joueur !== 0) {
         return;
@@ -1721,6 +1723,14 @@
         }
         appliquerSauvegarde(info, true);
       } else if (s.joueur === 0 && m.joueur !== 0 && s.attendSauvegardeInvite) {
+        // Chantier 3 : hôte rechargé avec une autre version que l'invité (mise en ligne entre-temps) : sa partie
+        // divergerait ici. Elle n'est pas chargée ; le message de version est affiché (etat().avis).
+        var cmpInvite = s.versions[m.joueur] ? comparerVersions(o.jeu, s.versions[m.joueur]) : null;
+        if (cmpInvite !== null && cmpInvite !== 0) {
+          stats.sauvegardesRejetees++;
+          journal("partie du joueur " + (m.joueur + 1) + " refusée : version différente (" + s.versions[m.joueur].revision + ")");
+          return;
+        }
         // Notre propre état, retrouvé chez un invité : on le charge puis on le renvoie à tous.
         s.attendSauvegardeInvite = false;
         s.rechargee = false;

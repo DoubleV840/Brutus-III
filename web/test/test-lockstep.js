@@ -436,6 +436,50 @@ test('version : l\'invité refuse la partie d\'un hôte d\'une autre version', (
   assert.match(e.texte, /version plus ancienne/);
 });
 
+// Relecture finale (I1) : un hôte qui recharge sa page en cours de partie après une mise en ligne a une autre
+// version que ses invités. Il doit la redire à son retour, et ne pas charger la partie d'un invité d'une autre version.
+function hoteRecharge(jeu, moteur) {
+  const c = clientRelie(jeu, {
+    moteur: { ...fauxMoteur(), jeuEnCours: () => false, ...moteur },
+    chemin: '/tmp/x.sav',
+    stockage: { lire: () => ({ code: 'K7MPQ2', jeton: 'x'.repeat(32), joueur: 0, pseudo: '', lobby: false }), ecrire() {}, effacer() {} },
+  });
+  c.lock.reprendre();
+  c.recevoir(JSON.stringify({ type: 'bienvenue', version: 1, code: 'K7MPQ2', joueur: 0, jeton: 'x'.repeat(32), joueursMax: 2,
+    info: '', reconnexion: true, joueurs: joueursSalon(2) }));
+  return c;
+}
+
+function sauvegardeDe(joueur, dest) {
+  const charge = LS.fabriquerCharge(1, [0, 1], 100, 0, new Uint8Array([1, 2, 3]));
+  const morceaux = new Uint8Array(12 + charge.length);
+  const v = new DataView(morceaux.buffer);
+  v.setUint32(0, 7, true);
+  v.setUint32(4, charge.length, true);
+  v.setUint32(8, 0, true);
+  morceaux.set(charge, 12);
+  const m = LS.encoder(LS.TYPE.SAUVEGARDE, 0, morceaux, dest, 1);
+  m[1] = joueur;
+  return m;
+}
+
+test('version : page rechargée en cours de partie → la version est redite au retour', () => {
+  const hote = hoteRecharge(V_RECENTE);
+  const prets = hote.envoyes.filter((m) => typeof m !== 'string' && m[0] === LS.TYPE.PRET);
+  assert.equal(prets.length, 1, 'un PRET avec la version doit partir au retour');
+  assert.deepEqual(LS.lireVersionPret(prets[0].subarray(8)), V_RECENTE);
+});
+
+test('version : hôte rechargé avec une autre version → il ne charge pas la partie de l\'invité', () => {
+  let charges = 0;
+  const hote = hoteRecharge(V_RECENTE, { activer() {}, desactiver() {}, ecrireFichier() {}, charger() { charges++; return true; } });
+  assert.equal(hote.lock.interne.attendSauvegardeInvite, true);
+  hote.recevoir(pretDe(1, false, V_ANCIENNE));
+  hote.recevoir(sauvegardeDe(1, 0));
+  assert.equal(charges, 0, 'la partie de l\'invité ne doit pas être chargée');
+  assert.match(hote.lock.etat().avis, /version plus ancienne/);
+});
+
 test('version : message court (100 caractères au plus, deux lignes) avec un pseudo de 20', () => {
   const pseudo = 'Abcdefghijklmnopqrst';
   for (const [locale, distante] of [[V_ANCIENNE, V_RECENTE], [V_RECENTE, V_ANCIENNE], [{ ...V_ANCIENNE, plateforme: 'app' }, V_RECENTE], [V_RECENTE, { ...V_ANCIENNE, plateforme: 'app' }]]) {
