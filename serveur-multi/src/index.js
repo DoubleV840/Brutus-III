@@ -14,6 +14,7 @@ import {
   TAILLE_ENTETE, TAILLE_MAX_MESSAGE, TYPE, TYPES_CONNUS, TYPES_POUR_TOUS, TYPES_POUR_UN, VERSION_PROTOCOLE,
   RAPPORT_DUREE_S, RAPPORT_TAILLE_MAX, RAPPORTS_PAR_SALON, RAPPORTS_PAR_JOUR, NOM_QUOTA_RAPPORTS,
   RAPPORTS_LOCAUX_PAR_JOUR, NOM_QUOTA_RAPPORTS_LOCAUX, ORIGINE_APPLICATION,
+  DEBIT_MESSAGES_PAR_S, DEBIT_RAFALE, DEBIT_BLOCAGE_MS,
   codeValide, origineAcceptee, rapportValide,
 } from "./protocole.js";
 
@@ -43,6 +44,9 @@ export default {
     }
     if ((requete.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
       return reponseTexte(426, "Connexion WebSocket attendue.");
+    }
+    if (!(await adresseAutorisee(requete, env))) {
+      return refuser("trop-de-connexions");
     }
 
     // Refus « propres » : la connexion WebSocket est acceptée, puis un message d'erreur
@@ -140,6 +144,9 @@ async function recevoirRapport(requete, env) {
   if (requete.method !== "POST") {
     return repondre(405, "POST attendu.");
   }
+  if (!(await adresseAutorisee(requete, env))) {
+    return repondre(429, "Trop de demandes depuis ton réseau : attends une minute.");
+  }
   if (!env.RAPPORTS) {
     return repondre(503, "Rapports non configurés sur ce relais.");
   }
@@ -230,6 +237,22 @@ function erreurJson(code, message) {
   return JSON.stringify({ type: "erreur", code, message: message || MESSAGES[code] || code });
 }
 
+/**
+ * Audit B1 : limite par adresse IP (liaison de limitation de Cloudflare LIMITE_ADRESSE, voir wrangler.jsonc).
+ * Sans la liaison (relais « En local » de l'application) ou si elle échoue, rien n'est limité.
+ */
+async function adresseAutorisee(requete, env) {
+  if (!env.LIMITE_ADRESSE) {
+    return true;
+  }
+  try {
+    const { success } = await env.LIMITE_ADRESSE.limit({ key: requete.headers.get("CF-Connecting-IP") || "local" });
+    return success;
+  } catch {
+    return true;
+  }
+}
+
 function refuser(code, message) {
   const [client, serveur] = Object.values(new WebSocketPair());
   serveur.accept();
@@ -261,6 +284,10 @@ export class Salon extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.salon = null;
+    // Audit B1 : seau de jetons de chaque connexion, et places refusées jusqu'à un instant donné (numéro → ms). En
+    // mémoire seulement : après une mise en sommeil du salon, tout repart plein (sans conséquence).
+    this.seaux = new Map();
+    this.bloques = new Map();
     ctx.blockConcurrencyWhile(async () => {
       this.salon = (await ctx.storage.get("salon")) || null;
     });
@@ -328,6 +355,9 @@ export class Salon extends DurableObject {
         const joueur = this.salon.jetons.indexOf(jeton);
         if (joueur < 0) {
           return refuser("jeton-invalide");
+        }
+        if ((this.bloques.get(joueur) || 0) > Date.now()) {
+          return refuser("trop-de-messages");
         }
         // Une ancienne connexion de ce joueur (onglet resté ouvert, réseau coupé non détecté)
         // est fermée : la nouvelle prend sa place.
@@ -426,6 +456,22 @@ export class Salon extends DurableObject {
     const a = ws.deserializeAttachment();
     if (!a || !a.actif || !this.salon) return;
 
+    // Audit B1 : seau de jetons de la connexion ; vide, elle est fermée et la place refusée une minute.
+    const maintenant = Date.now();
+    const seau = this.seaux.get(ws) || { jetons: DEBIT_RAFALE, t: maintenant };
+    seau.jetons = Math.min(DEBIT_RAFALE, seau.jetons + ((maintenant - seau.t) * DEBIT_MESSAGES_PAR_S) / 1000) - 1;
+    seau.t = maintenant;
+    this.seaux.set(ws, seau);
+    if (seau.jetons < 0) {
+      this.seaux.delete(ws);
+      this.bloques.set(a.joueur, maintenant + DEBIT_BLOCAGE_MS);
+      desactiver(ws, a.joueur);
+      envoyer(ws, erreurJson("trop-de-messages"));
+      fermer(ws, FERMETURE["trop-de-messages"], "trop-de-messages");
+      await this.annoncerDepart(a.joueur, ws);
+      return;
+    }
+
     const taille = typeof message === "string" ? new TextEncoder().encode(message).byteLength : message.byteLength;
     if (taille > TAILLE_MAX_MESSAGE) {
       // Rien n'est relayé ; la connexion est fermée (le client peut revenir avec son jeton).
@@ -503,6 +549,7 @@ export class Salon extends DurableObject {
   }
 
   async webSocketClose(ws) {
+    this.seaux.delete(ws);
     await this.depart(ws);
   }
 

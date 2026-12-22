@@ -33,6 +33,7 @@
   // des données, remis à 0 à chaque époque). Il peut arriver en double ou dans le désordre (relais et connexion
   // directe) : chacun l'applique dans l'ordre de l'émetteur, une seule fois.
   var FLUX_TAMPON_MAX = 64;
+  var ATTENTE_LIMITE_MS = 60000; // audit B1 : coupé par la limite de débit du relais, on revient au bout d'une minute
   var MESSAGE_VERSION = "Une nouvelle version du jeu est en ligne : rechargez la page.";
   // Chantier 2 : délai d'entrée adaptatif. Chaque client règle son avance (s.D, en groupes) sur la latence mesurée
   // vers les autres joueurs ; o.delai reste le nombre de groupes vides au début d'une époque, le même chez tous.
@@ -48,6 +49,7 @@
   var TYPES_DIRECTS = {};
   TYPES_DIRECTS[1] = TYPES_DIRECTS[2] = TYPES_DIRECTS[3] = TYPES_DIRECTS[17] = TYPES_DIRECTS[18] = true;
   var RENEGOCIATION_MS = 10000; // au plus une négociation par paire toutes les 10 s
+  var RENEGOCIATION_MAX_MS = 300000; // puis 20 s, 40 s… jusqu'à 5 min tant que le direct ne s'ouvre pas
   var STUN = "stun:stun.cloudflare.com:3478";
   // Préfixe de la SAUVEGARDE (ajouté par ce client devant les octets de la sauvegarde du moteur) :
   // « BR3S », version, drapeaux, époque, nombre de joueurs attendus, leurs numéros, vitesse (u16), pause (u8),
@@ -865,7 +867,8 @@
       latences: {}, // joueur -> ms (aller-retour)
       pingsEnCours: {}, // identifiant de PING -> vrai tant que sa première réponse n'est pas arrivée
       directs: {}, // joueur -> { canal, ouvert, n, gen } : canal direct (chantier 2)
-      essaisDirect: {}, // joueur -> date de la dernière négociation lancée
+      essaisDirect: {}, // joueur -> { t: date de la dernière négociation lancée, echecs: négociations sans succès }
+      pingsRepondus: {}, // joueur -> numéro de la dernière demande de PING à laquelle on a répondu
       genDirect: 0,
       allersRetours: {}, // joueur -> derniers allers-retours mesurés (ms), 10 au plus (chantier 2)
       D: o.delai, // avance propre au client, en groupes (chantier 2)
@@ -1192,6 +1195,9 @@
             return;
           }
           d.ouvert = true;
+          if (s.essaisDirect[j]) {
+            s.essaisDirect[j].echecs = 0;
+          }
           journal("connexion directe avec " + nomJoueur(j) + " ouverte");
           notifier();
         },
@@ -1277,10 +1283,12 @@
         if (j <= s.joueur || !s.salon[i].connecte || d) {
           continue;
         }
-        if (s.essaisDirect[j] !== undefined && t - s.essaisDirect[j] < RENEGOCIATION_MS) {
+        var essai = s.essaisDirect[j];
+        if (essai && t - essai.t < Math.min(RENEGOCIATION_MAX_MS, RENEGOCIATION_MS * Math.pow(2, essai.echecs))) {
           continue;
         }
-        s.essaisDirect[j] = t;
+        // Une négociation lancée alors que la précédente ne s'est pas ouverte compte comme un échec.
+        s.essaisDirect[j] = { t: t, echecs: essai ? essai.echecs + 1 : 0 };
         ouvrirDirect(j, true, Math.floor(Math.random() * 4294967296));
       }
     }
@@ -1453,7 +1461,7 @@
       if (immediat) {
         s.essai = 0;
       }
-      s.prochainEssai = t + (immediat ? 0 : o.essaisMs[Math.min(s.essai, o.essaisMs.length - 1)]);
+      s.prochainEssai = Math.max(t + (immediat ? 0 : o.essaisMs[Math.min(s.essai, o.essaisMs.length - 1)]), s.attenteLimiteJusqua || 0);
       s.essai++;
     }
 
@@ -1652,6 +1660,21 @@
       } else if (code === "message-trop-gros") {
         fermerConnexion();
         programmerReconnexion(true);
+      } else if (code === "trop-de-messages" || code === "trop-de-connexions") {
+        // Audit B1 : le relais limite le débit. On le dit, et on ne revient qu'au bout d'une minute (sinon chaque
+        // essai serait refusé, et compté).
+        var t = horloge.maintenant();
+        s.attenteLimiteJusqua = t + ATTENTE_LIMITE_MS;
+        s.avis = m.message || code;
+        s.avisCourt = code === "trop-de-messages" ? "Trop de messages : pause d'une minute" : "Trop de connexions : pause d'une minute";
+        s.avisJusqua = s.attenteLimiteJusqua;
+        fermerConnexion();
+        if (s.session) {
+          s.prochainEssai = s.attenteLimiteJusqua;
+        } else {
+          s.arret = true;
+          s.erreur = m.message || code;
+        }
       } else if (code === "salon-inconnu" || code === "jeton-invalide" || code === "salon-plein" || code === "version" || code === "requete-invalide") {
         s.arret = true;
         s.erreur = code === "version" ? MESSAGE_VERSION : m.message || code;
@@ -1729,6 +1752,7 @@
     function oublierJoueur(j) {
       fermerDirect(j);
       delete s.essaisDirect[j];
+      delete s.pingsRepondus[j];
       delete s.latences[j];
       delete s.allersRetours[j];
       if (moteur.coopOublier) {
@@ -1768,6 +1792,12 @@
         return;
       }
       if (d[0] === 0) {
+        // Arrivée par les deux chemins (relais et direct) : on ne répond qu'à la première copie.
+        var numero = new DataView(d.buffer, d.byteOffset, d.byteLength).getUint32(1, true);
+        if (s.pingsRepondus[m.joueur] === numero) {
+          return;
+        }
+        s.pingsRepondus[m.joueur] = numero;
         var r = d.slice(0, 13);
         r[0] = 1;
         envoyerBin(TYPE.PING, 0, r, m.joueur);
@@ -2847,7 +2877,7 @@
     // Chantier 2 : le réseau revient (événement « online ») ou l'onglet redevient visible : on retente tout de suite
     // au lieu d'attendre l'essai suivant (jusqu'à 8 s plus tard).
     function reconnecterMaintenant() {
-      if (!s.session || s.arret || s.conn) {
+      if (!s.session || s.arret || s.conn || horloge.maintenant() < (s.attenteLimiteJusqua || 0)) {
         return false;
       }
       s.essai = 0;

@@ -163,7 +163,7 @@ class MiniRelais {
     this.conns = [];
     this.salons = new Map();
     this.bloques = new Map(); // joueur → instant jusqu'auquel une connexion échoue
-    this.stats = { binaires: 0, octets: 0, jetes: 0 };
+    this.stats = { binaires: 0, octets: 0, jetes: 0, pings: [0, 0] }; // pings : demandes, réponses relayées
     this.bis = []; // second chemin (option dupliquer) : { cible, due, m }, sans ordre
   }
 
@@ -347,6 +347,7 @@ class MiniRelais {
     if (type === TYPE.CONNEXION && dest >= 254) return; // à un joueur précis seulement
     this.stats.binaires++;
     this.stats.octets += octets.length;
+    if (type === TYPE.PING && octets.length > 8 && octets[8] <= 1) this.stats.pings[octets[8]]++;
     octets[1] = c.joueur;
     const o = this.r.options;
     for (const cible of this.actives(c.salon)) {

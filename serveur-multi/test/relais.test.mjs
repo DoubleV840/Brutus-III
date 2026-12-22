@@ -476,6 +476,30 @@ describe("relais Brutus III", () => {
     assert.deepEqual(avant, []);
   });
 
+  // Audit B1 : limite de débit. Chaque connexion a un seau de jetons (300 messages par seconde, rafale de 600) ;
+  // au-delà, elle est fermée et son jeton refusé une minute (sinon un seul client épuise le quota du jour).
+  test("débit : trop de messages, connexion coupée et jeton refusé une minute", async () => {
+    const { hote, invite, code } = await salonADeux();
+    for (let i = 0; i < 2000; i++) hote.envoyer(TYPE.PRESENCE, 0, new Uint8Array(24), DEST_AUTRES);
+    await refusAttendu(hote, "trop-de-messages", 4010);
+    assert.equal((await invite.attendreType("joueur-parti")).joueur, 0);
+    const retour = client(ClientRelais.rejoindre(relais.base, code, { jeton: hote.jeton }));
+    await refusAttendu(retour, "trop-de-messages", 4010);
+  });
+
+  test("débit : le rythme du jeu à 500 % passe sans coupure", async () => {
+    const { hote, invite } = await salonADeux();
+    // 150 messages par seconde pendant 3 s (le jeu à 500 % en envoie environ 115), par paquets de 15.
+    for (let k = 0; k < 30; k++) {
+      for (let i = 0; i < 15; i++) hote.envoyer(TYPE.PRESENCE, 0, new Uint8Array(24), DEST_AUTRES);
+      await attendreMs(100);
+    }
+    const [avant] = await barriere(hote, invite);
+    assert.equal(avant.filter((m) => m.binaire && m.type === TYPE.PRESENCE).length, 450);
+    assert.equal(hote.fermeture, null);
+    assert.ok(!hote.file.some((m) => m.type === "erreur"), "aucune erreur pour l'hôte");
+  });
+
   test("salon plein", async () => {
     const { code } = await salonADeux();
     const troisieme = client(ClientRelais.rejoindre(relais.base, code));
@@ -672,3 +696,31 @@ describe("relais Brutus III", () => {
     await refusAttendu(client(ClientRelais.rejoindre(relais.base, code, { jeton })), "salon-inconnu", 4001);
   });
 });
+
+// Audit B1 : limite par adresse IP (liaison de limitation de Cloudflare) sur /creer, /rejoindre et /rapport :
+// un relais à part, avec une limite basse (3 par minute).
+// Le relais « En local » de l'application n'a pas cette limite (réseau de la maison) : sauté pour lui.
+describe("relais Brutus III : limite par adresse", { skip: process.env.BRUTUS_RELAIS === "application" }, () => {
+  let petit;
+  before(async () => {
+    petit = await demarrerRelais({}, { limiteParAdresse: 3 });
+  });
+  after(async () => {
+    await petit?.arreter();
+  });
+
+  test("au-delà de la limite, connexion refusée avec un message clair", async () => {
+    for (let i = 0; i < 3; i++) {
+      await client(ClientRelais.creer(petit.base)).bienvenue();
+    }
+    const refuse = client(ClientRelais.creer(petit.base));
+    const e = await refuse.attendreType("erreur");
+    assert.equal(e.code, "trop-de-connexions");
+    assert.match(e.message, /attends une minute/);
+    const r = await fetch(new URL("/rapport", petit.http), {
+      method: "POST", headers: { "content-type": "text/plain", Origin: "https://brutus.ivwi.fr" }, body: "{}",
+    });
+    assert.equal(r.status, 429);
+  });
+});
+

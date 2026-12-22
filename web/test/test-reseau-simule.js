@@ -100,6 +100,35 @@ test('refus de version : message clair pour le joueur', () => {
   assert.match(e.texte, /rechargez la page/);
 });
 
+// Audit B1 : le relais limite le débit. Coupé pour trop de messages (ou trop de connexions depuis son réseau), le
+// client le dit au joueur et attend une minute avant de revenir, au lieu de se faire refuser en boucle.
+for (const [code, texte] of [['trop-de-messages', /Trop de messages/], ['trop-de-connexions', /Trop de connexions/]]) {
+  test(`limite du relais (${code}) : message clair, retour au bout d'une minute`, () => {
+    let t = 0;
+    let ecouteur = null;
+    let ouvertures = 0;
+    const lock = LS.creerLockstep({
+      moteur: require('./reseau-simule.js').fauxMoteur(0),
+      transport: { ouvrir(url, e) { ouvertures++; ecouteur = e; return { envoyer: () => true, fermer() {} }; } },
+      horloge: { maintenant: () => t },
+    });
+    lock.creer(2, 'Coop', 'Hote');
+    ecouteur.ouvert();
+    ecouteur.message(JSON.stringify({ type: 'bienvenue', code: 'ABCDEF', joueur: 0, jeton: 'j', joueursMax: 2, joueurs: [] }));
+    const message = code === 'trop-de-messages' ? 'Trop de messages envoyés : connexion coupée pendant une minute.'
+      : 'Trop de connexions depuis ton réseau : attends une minute.';
+    ecouteur.message(JSON.stringify({ type: 'erreur', code, message }));
+    ecouteur.ferme(code === 'trop-de-messages' ? 4010 : 4011);
+    assert.match(lock.etat().avis, texte);
+    const avant = ouvertures;
+    for (t = 0; t < 59000; t += 500) lock.pomper();
+    assert.equal(ouvertures, avant, 'aucune reconnexion avant une minute');
+    assert.equal(lock.reconnecterMaintenant(), false, 'pas même au retour du réseau');
+    for (; t < 62000; t += 500) lock.pomper();
+    assert.equal(ouvertures, avant + 1, 'une reconnexion après une minute');
+  });
+}
+
 // ---------------------------------------------------------------- tâche 3 : délai d'entrée adaptatif
 
 const G = 5;
@@ -362,6 +391,24 @@ test('rechargement de page : nouveau canal, rien de l\'ancienne page appliqué',
   assert.ok(m.etatsIdentiques, resume(m));
   assert.equal(m.chemins[0][1], 'direct');
   assert.equal(m.chemins[1][0], 'direct');
+});
+
+// Moins de messages par le relais (quota Cloudflare) : une demande de PING arrivée par les deux chemins n'a qu'une
+// réponse ; une connexion directe impossible est retentée de plus en plus rarement (10 s, 20 s, 40 s… 5 min).
+test('PING reçu par les deux chemins : une seule réponse', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 150, gigueMs: 20, graine: 3, direct: { latenceMs: 20, gigueMs: 2 } });
+  r.avancer(60000);
+  const [demandes, reponses] = r.relais.stats.pings;
+  assert.ok(demandes > 50, `${demandes} demandes`);
+  assert.ok(reponses <= demandes, `${reponses} réponses relayées pour ${demandes} demandes`);
+});
+
+test('connexion directe impossible : retentée de plus en plus rarement', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 100, gigueMs: 10, graine: 4, direct: { latenceMs: 20, refuse: [[0, 1]] } });
+  r.avancer(300000);
+  const n = r.liens.stats.negociations;
+  assert.ok(n <= 8, `${n} négociations en 5 minutes`);
+  assert.equal(r.mesures().divergences, 0);
 });
 
 test('négociation restée en suspens (signal perdu) : relancée, le direct finit par s\'ouvrir', () => {

@@ -14,7 +14,7 @@ process.env.WRANGLER_SEND_METRICS ??= "false";
  * Démarre le relais. `vars` remplace des variables de wrangler.jsonc (ex. DELAI_FERMETURE_S).
  * Retourne { base: "ws://127.0.0.1:port", http: URL, arreter() }.
  */
-export async function demarrerRelais(vars = {}) {
+export async function demarrerRelais(vars = {}, { limiteParAdresse = 1000000 } = {}) {
   // Chantier 4 : BRUTUS_RELAIS=application lance à la place le relais « En local » de l'application pour
   // ordinateur (le même code du Worker sur une imitation du runtime), pour lui faire passer la même suite.
   if (process.env.BRUTUS_RELAIS === "application") {
@@ -29,6 +29,9 @@ export async function demarrerRelais(vars = {}) {
   const { unstable_startWorker } = await import("wrangler");
   // Chantier 1 : rapports de partie dans un KV simulé par wrangler (rien n'est envoyé à Cloudflare).
   const bindings = { RAPPORTS: { type: "kv_namespace", id: "rapports-local" } };
+  // Audit B1 : limite par adresse IP. Tous les tests viennent de 127.0.0.1 : très haute par défaut, basse pour
+  // le test qui la vérifie.
+  bindings.LIMITE_ADRESSE = { type: "ratelimit", namespace_id: "1001", simple: { limit: limiteParAdresse, period: 60 } };
   for (const [nom, valeur] of Object.entries(vars)) {
     bindings[nom] = { type: "plain_text", value: String(valeur) };
   }

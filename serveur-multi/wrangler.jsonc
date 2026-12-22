@@ -14,6 +14,9 @@
   // Chantier 1 (12/2026) : rapports de partie (POST /rapport), rangés 30 jours dans KV (créé le 22/12/2026).
   // Sans cette liaison, le relais répond 503 et la page dit « Envoi impossible ».
   "kv_namespaces": [{ "binding": "RAPPORTS", "id": "08f47de61d8a4a40a4539ba300cec211" }],
+  // Audit B1 (12/2026) : au plus 60 connexions (/creer, /rejoindre) et rapports par minute et par adresse IP.
+  // Une reconnexion compte aussi ; quatre joueurs derrière la même box restent loin de la limite.
+  "ratelimits": [{ "name": "LIMITE_ADRESSE", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
   "vars": {
     // Nombre maximal de joueurs par salon. Le créateur choisit de 2 à JOUEURS_MAX, 2 par défaut :
     // en Coop, l'hôte choisit 2, 3 ou 4 places dans le menu Multijoueur ; le Versus reste à 2.

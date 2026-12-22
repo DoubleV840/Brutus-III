@@ -62,10 +62,14 @@ export const FERMETURE = {
   "remplace": 4005,
   "expulse": 4006,
   "message-trop-gros": 4009,
+  "trop-de-messages": 4010,
+  "trop-de-connexions": 4011,
 };
 
 export const MESSAGES = {
   "version": "Une nouvelle version du jeu est en ligne : rechargez la page.",
+  "trop-de-messages": "Trop de messages envoyés : connexion coupée pendant une minute.",
+  "trop-de-connexions": "Trop de connexions depuis ton réseau : attends une minute.",
   "salon-inconnu": "Aucun salon avec ce code (ou il a été fermé).",
   "salon-plein": "Ce salon est complet.",
   "jeton-invalide": "Jeton de reconnexion inconnu pour ce salon.",
@@ -102,6 +106,14 @@ export function codeValide(code) {
 // Chantier 1 (12/2026) : rapports de partie. La page envoie, en cas de divergences à répétition, de
 // récupération abandonnée ou à la demande du joueur (« Signaler un problème »), le journal du client réseau.
 // Le relais le range dans KV (liaison RAPPORTS), 30 jours, 5 au plus par salon. Voir docs/protocole.md.
+// Audit B1 (12/2026) : limite de débit. Chaque connexion a un seau de jetons : DEBIT_MESSAGES_PAR_S messages par
+// seconde en continu, DEBIT_RAFALE d'un coup (le jeu à 500 % en envoie environ 115 par seconde). Au-delà, la
+// connexion est fermée et la place de ce joueur refusée pendant DEBIT_BLOCAGE_MS. Un message reçu est facturé même
+// refusé : seule la fermeture arrête la dépense. La limite par adresse IP (/creer, /rejoindre, /rapport) est la
+// liaison LIMITE_ADRESSE de wrangler.jsonc.
+export const DEBIT_MESSAGES_PAR_S = 300;
+export const DEBIT_RAFALE = 600;
+export const DEBIT_BLOCAGE_MS = 60000;
 export const RAPPORT_TAILLE_MAX = 65536;
 export const RAPPORTS_PAR_SALON = 5;
 export const RAPPORT_DUREE_S = 2592000;

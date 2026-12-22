@@ -59,6 +59,8 @@ Un navigateur ne peut pas lire le statut HTTP d'un échec de connexion WebSocket
 | `remplace` | 4005 | le même joueur s'est reconnecté par une autre connexion : l'ancienne est fermée (ne pas se reconnecter automatiquement) |
 | `expulse` | 4006 | l'hôte a libéré la place de ce joueur (ne pas se reconnecter) |
 | `message-trop-gros` | 4009 | message de plus de 65 536 octets (rien n'est relayé) |
+| `trop-de-messages` | 4010 | limite de débit dépassée (audit B1) : plus de 300 messages par seconde en continu (rafale de 600) ; la place est refusée une minute, le client attend une minute avant de revenir |
+| `trop-de-connexions` | 4011 | plus de 60 connexions (`/creer`, `/rejoindre`) et rapports par minute depuis la même adresse IP (liaison `LIMITE_ADRESSE`, absente du relais « En local ») ; `/rapport` répond alors 429 |
 
 Autres réponses HTTP (sans WebSocket) : 403 origine refusée, 404 adresse inconnue, 426 pas de demande WebSocket, 503 aucun code libre trouvé (8 essais).
 
