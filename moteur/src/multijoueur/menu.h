@@ -53,6 +53,10 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_signalement(int resultat);
 
 /** Chantier 1 : texte court de l'avis, pour l'avertissement dans la ville (appeler avant brutus_menu_etat). */
 BRUTUS_RESEAU_EXPORT void brutus_menu_avis_court(const char *texte);
+// Chantier 3 (tests) : bas du texte dessiné dans une zone de la fenêtre (0 : avis de la partie, 1 : accueil),
+// et la limite à ne pas dépasser (haut des boutons ou de la note du bas).
+BRUTUS_RESEAU_EXPORT int brutus_menu_test_bas_texte(const char *utf8, int zone);
+BRUTUS_RESEAU_EXPORT int brutus_menu_test_bas_max(int zone);
 
 BRUTUS_RESEAU_EXPORT void brutus_menu_etat(int phase, const char *code, const char *texte, const char *avis,
     int joueur_local, int hote);

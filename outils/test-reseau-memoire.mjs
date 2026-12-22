@@ -1537,6 +1537,23 @@ async function principal() {
         return { essais: r >>> 16, fautifs: r & 0xffff };
       });
       dire(`  fantôme sur les troupeaux : ${JSON.stringify(direct.troupeaux)}`);
+      // Chantier 3 : les textes les plus longs de la fenêtre Multijoueur ne passent jamais sous les boutons.
+      // Zone 0 : l'avis rouge de la fenêtre de partie (alerte + avis du moment) ; zone 1 : le texte de l'accueil.
+      {
+        const lsAlerte = LS.creerLockstep({ moteur: { tick: () => 0, enPause: () => false }, transport: { ouvrir() { return { envoyer() { return true; }, fermer() {} }; } } });
+        for (let i = 0; i < 3; i++) lsAlerte.testDivergence(1000 + i * 250, 1, 'aaaa', 'bbbb');
+        const alerte = lsAlerte.etat().alerte.replace(' 3 fois', ' 99 fois');
+        const pseudo = 'Abcdefghijklmnopqrst';
+        const menus = 'Charger, Recommencer et Quitter la mission sont désactivés pendant une partie multijoueur.';
+        const conflit = 'Un autre joueur a agi au même moment : ton ordre n\'a pas abouti.';
+        const version = LS.messageVersion(1, { plateforme: 'app' }, pseudo, 'web');
+        const textes = [[0, alerte], [0, alerte + ' ' + menus], [0, version + ' ' + conflit], [0, alerte + ' ' + conflit],
+          [1, version], [1, 'Version du protocole différente : recharge la page.'], [1, 'Aucun salon avec ce code (ou il a été fermé).']];
+        direct.textes = textes.map(([zone, texte]) => ({ zone, longueur: texte.length,
+          bas: hote.M.ccall('brutus_menu_test_bas_texte', 'number', ['string', 'number'], [texte, zone]),
+          max: hote.M.ccall('brutus_menu_test_bas_max', 'number', ['number'], [zone]) }));
+        dire(`  textes de la fenêtre Multijoueur : ${JSON.stringify(direct.textes)}`);
+      }
       if (JOUEURS > 2) {
         // Ce que fait la page : le salon (numéros, pseudos) va au moteur ; chacun doit voir tous les autres
         // avec leur pseudo (brutus_menu_nom), connectés, et la ligne d'information de l'hôte.
@@ -1762,6 +1779,7 @@ function rapport(r, erreur) {
     'bouton « Réparer » d\'une ruine : la partie ne change pas hors simulation (commande)': !!(direct.boutonReparer && direct.boutonReparer.every((r) => r.fautifs === 0)),
     'réparation d\'une ruine : même résultat quel que soit le bâtiment choisi par le joueur': !!(direct.reparations && direct.reparations.every((r) => r.fautives === 0)),
     'fantôme sur les troupeaux : la partie ne change pas': !!(direct.troupeaux && direct.troupeaux.every((t) => t.fautifs === 0)),
+    'textes de la fenêtre Multijoueur au-dessus des boutons': !!(direct.textes && direct.textes.every((t) => t.bas > 0 && t.bas <= t.max)),
     'fiches d\'entrepôts et de greniers : la partie ne change pas (accès à la route)': !!(direct.fiches && direct.fiches.every((f) => f.fautives === 0)),
     'tous les événements faits': evenements.every((e) => e.fait),
     'panne détectée par le test': attendues.length >= 1,
