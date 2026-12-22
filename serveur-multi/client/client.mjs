@@ -13,6 +13,7 @@ export const TYPE = {
   PRESENCE: 0x12,
   SIGNAL: 0x13,
   PRET: 0x14,
+  CONNEXION: 0x15,
 };
 export const DEST_TOUS = 0xff;
 export const DEST_AUTRES = 0xfe;

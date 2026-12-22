@@ -439,7 +439,7 @@ class Relais {
       this.descendre(c, { kind: 'msg', m: this.texteErreur('message-invalide') });
       return;
     }
-    if ((TYPES_POUR_TOUS.has(type) && dest !== 255) || (type === TYPE.SAUVEGARDE && c.joueur !== 0 && dest !== 0)) {
+    if ((TYPES_POUR_TOUS.has(type) && dest !== 255) || (type === TYPE.CONNEXION && dest >= 254) || (type === TYPE.SAUVEGARDE && c.joueur !== 0 && dest !== 0)) {
       this.descendre(c, { kind: 'msg', m: this.texteErreur('destinataire-interdit') });
       return;
     }

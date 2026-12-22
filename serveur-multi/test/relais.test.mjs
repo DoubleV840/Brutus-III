@@ -324,6 +324,17 @@ describe("relais Brutus III", () => {
     assert.equal(hote.fermeture, null);
   });
 
+  test("CONNEXION (chantier 2) : seulement à un joueur précis", async () => {
+    const { hote, invite } = await salonADeux();
+    invite.envoyer(TYPE.CONNEXION, 0, new TextEncoder().encode('{"n":1,"s":{}}'), 0);
+    const [recus] = await barriere(invite, hote);
+    assert.deepEqual(recus.map((m) => [m.type, m.joueur]), [[TYPE.CONNEXION, 1]]);
+    for (const dest of [DEST_TOUS, DEST_AUTRES]) {
+      hote.envoyer(TYPE.CONNEXION, 0, new Uint8Array(4), dest);
+      assert.equal((await hote.attendreType("erreur")).code, "destinataire-interdit");
+    }
+  });
+
   test("ping texte : pong automatique", async () => {
     const { hote } = await salonADeux();
     hote.ws.send("ping");

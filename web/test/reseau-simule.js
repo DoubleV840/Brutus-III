@@ -344,6 +344,7 @@ class MiniRelais {
     const type = octets[0];
     const dest = octets[2];
     if (TYPES_POUR_TOUS.has(type) && dest !== 255) return;
+    if (type === TYPE.CONNEXION && dest >= 254) return; // à un joueur précis seulement
     this.stats.binaires++;
     this.stats.octets += octets.length;
     octets[1] = c.joueur;
@@ -391,6 +392,119 @@ class MiniRelais {
   }
 }
 
+// ------------------------------------------------------------------ faux canal direct (chantier 2, tâche 6)
+//
+// Même interface que canalWebRTC() de lockstep.js. Négociation : l'initiateur signale une « offre », l'autre
+// répond ; le canal s'ouvre chez les deux après la latence du lien direct (sauf paire refusée). Les messages
+// gardent leur ordre (canal fiable et ordonné, comme le canal de données WebRTC).
+
+class LiensDirects {
+  constructor(reseau) {
+    this.r = reseau;
+    this.bouts = new Map(); // id → bout de l'initiateur, en attente de la réponse
+    this.file = []; // { due, action }
+    this.ouverts = []; // paires de bouts ouverts
+    this.stats = { messages: 0, negociations: 0 };
+    this.suivant = 1;
+  }
+
+  config() { return this.r.options.direct; }
+
+  refuse(a, b) {
+    const c = this.config();
+    return !c || (c.refuse || []).some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+  }
+
+  delai() {
+    const c = this.config();
+    return Math.max(1, this.r.alea.normale(c.latenceMs || 0, c.gigueMs || 0));
+  }
+
+  plus_tard(ms, action) { this.file.push({ due: this.r.t + ms, action }); }
+
+  tic() {
+    if (!this.file.length) return;
+    const t = this.r.t;
+    const prets = this.file.filter((f) => f.due <= t);
+    this.file = this.file.filter((f) => f.due > t);
+    prets.sort((x, y) => x.due - y.due);
+    for (const f of prets) f.action();
+  }
+
+  canalPour(local) {
+    const liens = this;
+    return {
+      ouvrir(joueur, initiateur, signaler, ecouteur) {
+        const bout = { local, distant: joueur, ecouteur, autre: null, ferme: false, ouvert: false, dueEnvoi: 0 };
+        if (initiateur) {
+          bout.id = liens.suivant++;
+          liens.bouts.set(bout.id, bout);
+          liens.stats.negociations++;
+          liens.plus_tard(1, () => signaler({ offre: bout.id }));
+        }
+        bout.signaler = signaler;
+        return {
+          recevoirSignal(objet) {
+            if (bout.ferme) return;
+            if (objet.offre !== undefined) {
+              const initial = liens.bouts.get(objet.offre);
+              if (!initial || initial.ferme || liens.refuse(local, joueur)) return;
+              liens.bouts.delete(objet.offre);
+              bout.autre = initial;
+              initial.autre = bout;
+              signaler({ reponse: objet.offre });
+            } else if (objet.reponse !== undefined && bout.autre) {
+              const d = liens.delai();
+              liens.plus_tard(d, () => liens.ouvrir(bout));
+            }
+          },
+          envoyer(octets) {
+            if (!bout.ouvert || bout.ferme || !bout.autre) return false;
+            const autre = bout.autre;
+            const copie = new Uint8Array(octets);
+            bout.dueEnvoi = Math.max(bout.dueEnvoi, liens.r.t + liens.delai());
+            liens.stats.messages++;
+            liens.plus_tard(bout.dueEnvoi - liens.r.t, () => {
+              if (!autre.ferme && autre.ouvert) autre.ecouteur.message(copie);
+            });
+            return true;
+          },
+          fermer() { liens.fermer(bout, false); },
+          _bout: bout,
+        };
+      },
+    };
+  }
+
+  ouvrir(bout) {
+    const autre = bout.autre;
+    if (!autre || bout.ferme || autre.ferme || bout.ouvert) return;
+    bout.ouvert = autre.ouvert = true;
+    this.ouverts.push([bout, autre]);
+    bout.ecouteur.ouvert();
+    autre.ecouteur.ouvert();
+  }
+
+  fermer(bout, prevenirLocal) {
+    if (bout.ferme) return;
+    bout.ferme = true;
+    if (prevenirLocal) bout.ecouteur.ferme();
+    const autre = bout.autre;
+    if (autre && !autre.ferme) {
+      autre.ferme = true;
+      this.plus_tard(1, () => autre.ecouteur.ferme());
+    }
+    this.ouverts = this.ouverts.filter(([x, y]) => x !== bout && y !== bout);
+  }
+
+  // Coupe le lien direct entre deux joueurs (les deux bouts sont prévenus).
+  couper(a, b) {
+    for (const [x, y] of this.ouverts.slice()) {
+      if ((x.local === a && x.distant === b) || (x.local === b && x.distant === a)) this.fermer(x, true);
+    }
+  }
+}
+
 // ------------------------------------------------------------------ réseau
 
 function creerReseau(options) {
@@ -405,6 +519,7 @@ function creerReseau(options) {
     },
   };
   const relais = new MiniRelais(r);
+  const liens = new LiensDirects(r);
   const clients = [];
   // Ce que voit le joueur : blocageMs = temps passé dans un trou de plus de 2 ticks sans tick joué (personnages figés
 // ou qui avancent par à-coups) ; arrets = trous de plus de 100 ms entre deux ticks joués.
@@ -423,6 +538,7 @@ const mesure = { jeuMs: [], blocageMs: [], attentesVues: 0, dernierTick: [], tic
       stockage: st,
       base: 'mem://relais',
       joueurs: o.joueurs,
+      canalDirect: o.direct ? liens.canalPour(j) : undefined,
     }, o.lockstep));
     return { j, moteur, lock, stockage: st, aleaCmd: aleatoire(o.graine * 131 + j * 7919 + 1), prochaineCmd: 0 };
   }
@@ -439,6 +555,7 @@ const mesure = { jeuMs: [], blocageMs: [], attentesVues: 0, dernierTick: [], tic
   function pas(compter) {
     r.t++;
     relais.tic();
+    liens.tic();
     for (const c of clients) {
       const s = c.lock.interne;
       if (compter && s.actif && c.prochaineCmd && r.t >= c.prochaineCmd) {
@@ -498,6 +615,8 @@ const mesure = { jeuMs: [], blocageMs: [], attentesVues: 0, dernierTick: [], tic
     // Change la latence en cours de partie (pic, réseau qui s'améliore…).
     regler(reglage) { Object.assign(o, reglage); },
     couper(joueur, ms) { relais.couper(joueur, ms); },
+    couperDirect(a, b) { liens.couper(a, b); },
+    liens,
     silence(joueur, ms) { relais.silence(joueur, ms); },
     // Page rechargée : nouveau client (nouveau moteur, état perdu) qui reprend la session gardée.
     recharger(joueur) {
@@ -527,6 +646,8 @@ const mesure = { jeuMs: [], blocageMs: [], attentesVues: 0, dernierTick: [], tic
         attentesVues: mesure.attentesVues,
         arrets: mesure.arrets.slice(),
         D: clients.map((c) => (typeof c.lock.interne.D === 'number' ? c.lock.interne.D : 2)),
+        chemins: clients.map((c) => c.lock.etat().chemins || {}),
+        resyncs: clients[0].lock.stats.resyncsHote,
       };
     },
   };

@@ -20,7 +20,7 @@
 
   var VERSION_PROTOCOLE = 2; // chantier 2 : flux de jeu numéroté (TOUR, VITESSE, EMPREINTE)
   // PRET (lobby) : u8 1 prêt / 0 pas prêt, envoyé à tous, hors lockstep.
-  var TYPE = { TOUR: 1, VITESSE: 2, EMPREINTE: 3, SAUVEGARDE_DEMANDE: 4, SAUVEGARDE: 5, CHAT: 16, PING: 17, PRESENCE: 18, SIGNAL: 19, PRET: 20 };
+  var TYPE = { TOUR: 1, VITESSE: 2, EMPREINTE: 3, SAUVEGARDE_DEMANDE: 4, SAUVEGARDE: 5, CHAT: 16, PING: 17, PRESENCE: 18, SIGNAL: 19, PRET: 20, CONNEXION: 21 };
   var DEST_TOUS = 255;
   var DEST_AUTRES = 254;
   var ENTETE = 8;
@@ -41,6 +41,12 @@
   var MARGE_MIN_MS = 20;
   var ALLERS_RETOURS_GARDES = 10;
   var BAISSE_DELAI_MS = 5000; // D baisse d'au plus un groupe toutes les 5 s (il monte tout de suite)
+  // Chantier 2 : connexion directe entre joueurs (WebRTC). Le relais reste le chemin de référence : ces messages-là
+  // partent AUSSI par chaque canal direct ouvert, et le premier arrivé sert (flux numéroté, PING dédoublonné).
+  var TYPES_DIRECTS = {};
+  TYPES_DIRECTS[1] = TYPES_DIRECTS[2] = TYPES_DIRECTS[3] = TYPES_DIRECTS[17] = TYPES_DIRECTS[18] = true;
+  var RENEGOCIATION_MS = 10000; // au plus une négociation par paire toutes les 10 s
+  var STUN = "stun:stun.cloudflare.com:3478";
   // Préfixe de la SAUVEGARDE (ajouté par ce client devant les octets de la sauvegarde du moteur) :
   // « BR3S », version, époque, nombre de joueurs attendus, leurs numéros, vitesse (u16), pause (u8).
   var MAGIE = [0x42, 0x52, 0x33, 0x53];
@@ -321,6 +327,124 @@
               ws.close(1000, "fin");
             } catch (e) {
               /* déjà fermée */
+            }
+          },
+        };
+      },
+    };
+  }
+
+  // Chantier 2 : canal direct entre deux navigateurs (WebRTC, canal de données fiable et ordonné). La négociation
+  // (offre, réponse, candidats) passe par signaler(objet), que le client envoie à l'autre joueur par le relais
+  // (message CONNEXION) ; recevoirSignal(objet) reçoit les siens. Un serveur STUN public sert à connaître son
+  // adresse vue d'internet ; sur le même Wi-Fi, les adresses locales suffisent. Pas de serveur TURN : si le direct
+  // échoue, le relais fait le travail comme avant.
+  function canalWebRTC(options) {
+    var serveurs = (options && options.iceServers) || [{ urls: STUN }];
+    return {
+      ouvrir: function (joueur, initiateur, signaler, ecouteur) {
+        var pc = new racine.RTCPeerConnection({ iceServers: serveurs });
+        var dc = null;
+        var fini = false;
+        var candidats = [];
+        var distante = false;
+        function finir() {
+          if (!fini) {
+            fini = true;
+            ecouteur.ferme();
+          }
+        }
+        function brancher(c) {
+          dc = c;
+          c.binaryType = "arraybuffer";
+          c.onopen = function () {
+            if (!fini) {
+              ecouteur.ouvert();
+            }
+          };
+          c.onmessage = function (e) {
+            if (!fini && typeof e.data !== "string") {
+              ecouteur.message(new Uint8Array(e.data));
+            }
+          };
+          c.onclose = finir;
+          c.onerror = finir;
+        }
+        function description() {
+          var d = pc.localDescription;
+          signaler({ d: { type: d.type, sdp: d.sdp } });
+        }
+        function ajouterCandidats() {
+          while (candidats.length) {
+            pc.addIceCandidate(candidats.shift()).catch(function () {});
+          }
+        }
+        pc.onicecandidate = function (e) {
+          if (e.candidate) {
+            signaler({ c: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate });
+          }
+        };
+        pc.onconnectionstatechange = function () {
+          if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+            finir();
+          }
+        };
+        if (initiateur) {
+          brancher(pc.createDataChannel("brutus", { ordered: true }));
+          pc.createOffer()
+            .then(function (offre) { return pc.setLocalDescription(offre); })
+            .then(description)
+            .catch(finir);
+        } else {
+          pc.ondatachannel = function (e) {
+            brancher(e.channel);
+          };
+        }
+        return {
+          recevoirSignal: function (objet) {
+            if (fini || !objet) {
+              return;
+            }
+            if (objet.d) {
+              pc.setRemoteDescription(objet.d)
+                .then(function () {
+                  distante = true;
+                  ajouterCandidats();
+                  if (objet.d.type === "offer") {
+                    return pc.createAnswer()
+                      .then(function (reponse) { return pc.setLocalDescription(reponse); })
+                      .then(description);
+                  }
+                })
+                .catch(finir);
+            } else if (objet.c) {
+              candidats.push(objet.c);
+              if (distante) {
+                ajouterCandidats();
+              }
+            }
+          },
+          envoyer: function (octets) {
+            // Tampon plein (lien saturé) : on n'insiste pas, le relais porte aussi le message.
+            if (fini || !dc || dc.readyState !== "open" || dc.bufferedAmount > 1048576) {
+              return false;
+            }
+            try {
+              dc.send(octets);
+              return true;
+            } catch (e) {
+              return false;
+            }
+          },
+          fermer: function () {
+            fini = true;
+            try {
+              if (dc) {
+                dc.close();
+              }
+              pc.close();
+            } catch (e) {
+              /* déjà fermé */
             }
           },
         };
@@ -618,6 +742,10 @@
       chat: [], // [{id, joueur, texte, signal}] (signal : case de la carte, ou -1)
       chatId: 0,
       latences: {}, // joueur -> ms (aller-retour)
+      pingsEnCours: {}, // identifiant de PING -> vrai tant que sa première réponse n'est pas arrivée
+      directs: {}, // joueur -> { canal, ouvert, n, gen } : canal direct (chantier 2)
+      essaisDirect: {}, // joueur -> date de la dernière négociation lancée
+      genDirect: 0,
       allersRetours: {}, // joueur -> derniers allers-retours mesurés (ms), 10 au plus (chantier 2)
       D: o.delai, // avance propre au client, en groupes (chantier 2)
       derniereBaisseD: 0,
@@ -776,6 +904,7 @@
         chat: s.chat.slice(),
         latences: s.latences,
         delai: s.D,
+        chemins: chemins(),
         delaiMs: Math.round(s.D * G * msParTick(s.actif ? moteur.vitesse() : 100)),
         info: s.info,
         lobby: s.lobby && !s.actif,
@@ -789,7 +918,7 @@
         return;
       }
       var e = etat();
-      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.alerteCourte, e.rapport, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets]);
+      var cle = JSON.stringify([e.phase, e.texte, e.code, e.joueur, e.salon, e.pause, e.alerte, e.alerteCourte, e.rapport, e.avis, s.chatId, e.latences, e.info, e.lobby, e.pret, e.prets, e.chemins]);
       if (cle !== s.derniereNotif) {
         s.derniereNotif = cle;
         o.surChangement(e);
@@ -847,7 +976,157 @@
       if (!s.conn || !s.connecte) {
         return false;
       }
-      return s.conn.envoyer(encoder(type, tick, donnees, dest, s.epoque));
+      var octets = encoder(type, tick, donnees, dest, s.epoque);
+      if (!s.conn.envoyer(octets)) {
+        return false;
+      }
+      if (TYPES_DIRECTS[type]) {
+        envoyerDirect(octets, dest === undefined ? DEST_TOUS : dest);
+      }
+      return true;
+    }
+
+    // ------------------------------------------------------------ connexion directe (chantier 2)
+
+    function envoyerDirect(octets, dest) {
+      for (var j in s.directs) {
+        var d = s.directs[j];
+        if (d.ouvert && (dest === DEST_TOUS || dest === DEST_AUTRES || dest === Number(j))) {
+          d.canal.envoyer(octets);
+        }
+      }
+    }
+
+    function fermerDirect(j) {
+      var d = s.directs[j];
+      if (!d) {
+        return;
+      }
+      delete s.directs[j];
+      try {
+        d.canal.fermer();
+      } catch (e) {
+        /* déjà fermé */
+      }
+      if (d.ouvert) {
+        journal("connexion directe avec " + nomJoueur(Number(j)) + " fermée : passage par le relais");
+      }
+    }
+
+    function fermerDirects() {
+      for (var j in s.directs) {
+        fermerDirect(j);
+      }
+    }
+
+    // Ouvre un canal vers j (initiateur : nous, de plus petit numéro ; sinon à la première offre reçue).
+    function ouvrirDirect(j, initiateur, n) {
+      fermerDirect(j);
+      var gen = ++s.genDirect;
+      var d = { canal: null, ouvert: false, n: n, gen: gen };
+      s.directs[j] = d;
+      var ecouteur = {
+        ouvert: function () {
+          if (s.directs[j] !== d) {
+            return;
+          }
+          d.ouvert = true;
+          journal("connexion directe avec " + nomJoueur(j) + " ouverte");
+          notifier();
+        },
+        message: function (octets) {
+          if (s.directs[j] !== d || octets.length < ENTETE || !TYPES_DIRECTS[octets[0]]) {
+            return;
+          }
+          var m = new Uint8Array(octets);
+          m[1] = j; // l'émetteur est le pair du canal (sur le relais, c'est le relais qui l'écrit)
+          traiterBinaire(m);
+          if (o.pomperSurMessage) {
+            pomper();
+          }
+        },
+        ferme: function () {
+          if (s.directs[j] === d) {
+            fermerDirect(j);
+            notifier();
+          }
+        },
+      };
+      var signaler = function (objet) {
+        if (s.directs[j] !== d) {
+          return;
+        }
+        var texte = JSON.stringify({ n: n, s: objet });
+        envoyerBin(TYPE.CONNEXION, 0, new TextEncoder().encode(texte), j);
+      };
+      try {
+        d.canal = o.canalDirect.ouvrir(j, initiateur, signaler, ecouteur);
+      } catch (e) {
+        delete s.directs[j];
+        journal("connexion directe impossible : " + e);
+        return null;
+      }
+      return d;
+    }
+
+    function surConnexion(m) {
+      if (!o.canalDirect || m.joueur === s.joueur) {
+        return;
+      }
+      var objet;
+      try {
+        objet = JSON.parse(new TextDecoder().decode(m.donnees));
+      } catch (e) {
+        return;
+      }
+      if (!objet || typeof objet.n !== "number") {
+        return;
+      }
+      var j = m.joueur;
+      var d = s.directs[j];
+      if (!d || d.n !== objet.n) {
+        if (j > s.joueur) {
+          return; // c'est nous qui négocions avec les joueurs de plus grand numéro : signal périmé
+        }
+        d = ouvrirDirect(j, false, objet.n);
+        if (!d) {
+          return;
+        }
+      }
+      try {
+        d.canal.recevoirSignal(objet.s);
+      } catch (e) {
+        journal("signal de connexion directe refusé : " + e);
+      }
+    }
+
+    // Initiateur : une négociation par joueur connecté de plus grand numéro qui n'a pas de canal (10 s entre deux).
+    function gererDirects(t) {
+      if (!o.canalDirect || !s.connecte) {
+        return;
+      }
+      for (var i = 0; i < s.salon.length; i++) {
+        var j = s.salon[i].joueur;
+        if (j <= s.joueur || !s.salon[i].connecte || s.directs[j]) {
+          continue;
+        }
+        if (s.essaisDirect[j] !== undefined && t - s.essaisDirect[j] < RENEGOCIATION_MS) {
+          continue;
+        }
+        s.essaisDirect[j] = t;
+        ouvrirDirect(j, true, Math.floor(Math.random() * 4294967296));
+      }
+    }
+
+    function chemins() {
+      var c = {};
+      for (var i = 0; i < s.salon.length; i++) {
+        var j = s.salon[i].joueur;
+        if (j !== s.joueur) {
+          c[j] = s.directs[j] && s.directs[j].ouvert ? "direct" : "relais";
+        }
+      }
+      return c;
     }
 
     // Chantier 2 : envoie un message de notre flux (TOUR, VITESSE, EMPREINTE) à tout le salon, puis se le livre à
@@ -1116,6 +1395,11 @@
         case "joueur-revenu":
           // Peut arriver sans joueur-parti avant (connexion remplacée) : même traitement.
           s.salon = m.joueurs || s.salon;
+          // Sa page a pu être rechargée : son ancien canal direct ne mène plus nulle part, on en renégocie un.
+          if (m.joueur > s.joueur) {
+            fermerDirect(m.joueur);
+            delete s.essaisDirect[m.joueur];
+          }
           if (s.lobby) {
             diffuserPret();
           } else if (s.joueur === 0) {
@@ -1249,6 +1533,9 @@
         case TYPE.SIGNAL:
           surSignal(m);
           break;
+        case TYPE.CONNEXION:
+          surConnexion(m);
+          break;
         case TYPE.PRET:
           if (m.donnees.length >= 1) {
             s.prets[m.joueur] = m.donnees[0] === 1;
@@ -1262,6 +1549,8 @@
     // ------------------------------------------------------------ Coop (M7) : hors lockstep
 
     function oublierJoueur(j) {
+      fermerDirect(j);
+      delete s.essaisDirect[j];
       delete s.latences[j];
       delete s.allersRetours[j];
       if (moteur.coopOublier) {
@@ -1305,7 +1594,13 @@
         r[0] = 1;
         envoyerBin(TYPE.PING, 0, r, m.joueur);
       } else if (d[0] === 1) {
-        var envoi = new DataView(d.buffer, d.byteOffset, d.byteLength).getFloat64(5, true);
+        var vue = new DataView(d.buffer, d.byteOffset, d.byteLength);
+        var id = vue.getUint32(1, true);
+        if (!s.pingsEnCours[id]) {
+          return; // seconde réponse (relais et connexion directe) : seule la première compte
+        }
+        delete s.pingsEnCours[id];
+        var envoi = vue.getFloat64(5, true);
         var ms = horloge.maintenant() - envoi;
         if (ms >= 0 && ms < 600000) {
           s.latences[m.joueur] = Math.round(ms);
@@ -1373,6 +1668,8 @@
         d[0] = 0;
         v.setUint32(1, ++s.pingId >>> 0, true);
         v.setFloat64(5, t, true);
+        s.pingsEnCours[s.pingId >>> 0] = true;
+        delete s.pingsEnCours[(s.pingId - 20) >>> 0]; // réponses jamais arrivées : oubliées
         envoyerBin(TYPE.PING, 0, d, j);
       }
     }
@@ -2256,6 +2553,7 @@
       try {
         var t = horloge.maintenant();
         gererConnexion(t);
+        gererDirects(t);
         verifierDepart();
         gererResync(t);
         if (moteur.refusMenu) {
@@ -2297,6 +2595,7 @@
 
     function quitter() {
       s.arret = true;
+      fermerDirects();
       arreterJeu();
       fermerConnexion();
       oublier();
@@ -2368,6 +2667,7 @@
       pret: pret,
       couperConnexion: couperConnexion,
       reconnecterMaintenant: reconnecterMaintenant,
+      directs: s.directs,
       envoyerChat: envoyerChat,
       signaler: signaler,
       signalerProbleme: signalerProbleme,
@@ -2415,6 +2715,7 @@
     envoyerRapportHttp: envoyerRapportHttp,
     creerLockstep: creerLockstep,
     transportWebSocket: transportWebSocket,
+    canalWebRTC: canalWebRTC,
     moteurEmscripten: moteurEmscripten,
     stockageSession: stockageSession,
     encoder: encoder,

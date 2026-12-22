@@ -43,6 +43,7 @@ typedef struct {
     int connecte;
     int latence;
     int pret; // lobby
+    int chemin; // chantier 2 : 1 connexion directe, 0 par le relais, -1 inconnu
 } joueur_salon;
 
 typedef struct {
@@ -257,6 +258,17 @@ BRUTUS_RESEAU_EXPORT void brutus_menu_joueur(int numero, int connecte, int laten
         j->connecte = connecte;
         j->latence = latence;
         j->pret = 0;
+        j->chemin = -1;
+    }
+}
+
+// Chantier 2 : chemin des messages vers ce joueur (après brutus_menu_joueur).
+BRUTUS_RESEAU_EXPORT void brutus_menu_joueur_chemin(int numero, int chemin)
+{
+    for (int i = 0; i < etat.nb_joueurs; i++) {
+        if (etat.joueurs[i].numero == numero) {
+            etat.joueurs[i].chemin = chemin;
+        }
     }
 }
 
@@ -817,7 +829,8 @@ static void dessiner_session(void)
         } else if (etat.lobby) {
             snprintf(ligne, sizeof(ligne), "%s%s%s : %s", qui, moi, hote, j->pret ? "prêt" : "pas encore prêt");
         } else if (j->latence >= 0) {
-            snprintf(ligne, sizeof(ligne), "%s%s%s : %d ms", qui, moi, hote, j->latence);
+            snprintf(ligne, sizeof(ligne), "%s%s%s : %d ms%s", qui, moi, hote, j->latence,
+                j->chemin == 1 ? " (direct)" : j->chemin == 0 ? " (relais)" : "");
         } else {
             snprintf(ligne, sizeof(ligne), "%s%s%s", qui, moi, hote);
         }

@@ -242,3 +242,75 @@ test('message d\'attente sans coupure : nom et durée', () => {
   assert.equal(e.phase, 'attente');
   assert.match(e.texte, /^En attente de Joueur1 depuis \d+ s$/);
 });
+
+// ---------------------------------------------------------------- tâche 6 : connexion directe
+
+test('direct à 20 ms, relais à 150 ms : D reste bas, fluide, chemins directs', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 300, gigueMs: 20, graine: 19, direct: { latenceMs: 10, gigueMs: 2 } });
+  r.avancer(60000);
+  const m = r.mesures();
+  assert.equal(m.divergences, 0, resume(m));
+  for (const d of m.D) assert.ok(d <= 2, 'D ' + d);
+  for (const f of m.fractionBloquee) assert.ok(f < 0.01, resume(m));
+  assert.equal(m.chemins[0][1], 'direct');
+  assert.equal(m.chemins[1][0], 'direct');
+});
+
+test('canal direct coupé en pleine partie : la partie continue par le relais', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 120, gigueMs: 10, graine: 20, direct: { latenceMs: 10, gigueMs: 2 } });
+  r.avancer(20000);
+  const avant = r.mesures().resyncs;
+  r.couperDirect(0, 1);
+  r.avancer(200);
+  assert.equal(r.mesures().chemins[0][1], 'relais');
+  r.avancer(30000);
+  const m = r.mesures();
+  assert.equal(m.resyncs, avant, 'aucune resynchronisation attendue');
+  assert.equal(m.divergences, 0, resume(m));
+  assert.ok(m.etatsIdentiques, resume(m));
+});
+
+test('canal direct jamais ouvert : comme le relais seul', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 150, gigueMs: 30, graine: 21, direct: { latenceMs: 10, refuse: [[0, 1]] } });
+  r.avancer(60000);
+  const m = r.mesures();
+  assert.equal(m.divergences, 0, resume(m));
+  assert.equal(m.chemins[0][1], 'relais');
+  for (const f of m.fractionBloquee) assert.ok(f < 0.02, resume(m));
+});
+
+test('Coop à 3, une paire sans direct : mêmes états chez tous', () => {
+  const r = creerReseau({ joueurs: 3, latenceMs: 200, gigueMs: 40, graine: 22, direct: { latenceMs: 15, gigueMs: 5, refuse: [[1, 2]] } });
+  r.avancer(60000);
+  const m = r.mesures();
+  assert.equal(m.divergences, 0, resume(m));
+  assert.ok(m.etatsIdentiques, resume(m));
+  assert.equal(m.chemins[0][1], 'direct');
+  assert.equal(m.chemins[1][2], 'relais');
+});
+
+test('nouvelle époque reçue en direct avant la sauvegarde : rien de perdu', () => {
+  const r = creerReseau({ joueurs: 3, latenceMs: 400, gigueMs: 20, graine: 23, direct: { latenceMs: 5, gigueMs: 1 } });
+  r.avancer(15000);
+  for (let i = 0; i < 3; i++) {
+    r.clients[0].lock.forcerResync();
+    r.avancer(8000);
+  }
+  r.avancer(20000);
+  const m = r.mesures();
+  assert.equal(m.divergences, 0, resume(m));
+  assert.ok(m.etatsIdentiques, resume(m));
+  assert.ok(r.clients.every((c) => c.lock.etat().phase === 'jeu'), r.clients.map((c) => c.lock.etat().phase).join(','));
+});
+
+test('rechargement de page : nouveau canal, rien de l\'ancienne page appliqué', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 150, gigueMs: 10, graine: 24, direct: { latenceMs: 10, gigueMs: 2 } });
+  r.avancer(15000);
+  r.recharger(1);
+  r.avancer(30000);
+  const m = r.mesures();
+  assert.equal(m.divergences, 0, resume(m));
+  assert.ok(m.etatsIdentiques, resume(m));
+  assert.equal(m.chemins[0][1], 'direct');
+  assert.equal(m.chemins[1][0], 'direct');
+});

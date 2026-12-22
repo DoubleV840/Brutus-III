@@ -38,6 +38,7 @@ export const TYPE = {
   PRESENCE: 0x12, // M7 : vue et curseur d'un joueur (jamais dans la simulation)
   SIGNAL: 0x13, // M7 : signal posé sur la carte
   PRET: 0x14, // lobby : le joueur est prêt (1) ou non (0) ; la partie démarre quand tous le sont
+  CONNEXION: 0x15, // chantier 2 : signalisation de la connexion directe (WebRTC), à un joueur précis
 };
 export const TYPES_CONNUS = new Set(Object.values(TYPE));
 
@@ -48,6 +49,8 @@ export const DEST_AUTRES = 0xfe; // tout le salon sauf l'émetteur
 // Types qui doivent aller à tout le salon, émetteur compris : sinon le flux diffère d'un
 // joueur à l'autre et la partie se désynchronise sans aucune erreur.
 export const TYPES_POUR_TOUS = new Set([TYPE.TOUR, TYPE.VITESSE, TYPE.EMPREINTE]);
+// Types qui vont à un seul joueur (chantier 2 : la signalisation d'une connexion directe concerne une paire).
+export const TYPES_POUR_UN = new Set([TYPE.CONNEXION]);
 
 // Codes de fermeture WebSocket (4000-4999 : réservés aux applications).
 export const FERMETURE = {
