@@ -10,6 +10,9 @@ const ecouter = (canal) => (rappel) => {
   ipcRenderer.on(canal, (_ev, valeur) => rappel(valeur));
 };
 
+// Chantier 3 : la vérification de version du lobby lit window.BRUTUS_PLATEFORME (« mets à jour l'application »).
+contextBridge.exposeInMainWorld("BRUTUS_PLATEFORME", "app");
+
 contextBridge.exposeInMainWorld("brutusApp", {
   version: info.version,
   plateforme: info.plateforme,
