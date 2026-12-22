@@ -15,6 +15,12 @@ Ce que veut le fondateur :
 
 Il a validé l'ordre des chantiers et l'approche réseau, et laisse le reste à mon jugement (« fais au mieux »).
 
+Le 22/12/2026, après le chantier 1, il ajoute :
+
+4. Une **connexion directe** entre les joueurs quand c'est possible, en particulier sur le même Wi-Fi (chantier 2).
+5. Un **multijoueur « En local »**, sans internet, avec une mise en place simple : rien à taper, une méthode à suivre, et pas de lien compliqué à partager (chantier 4).
+6. Ne plus avoir à **réimporter le jeu**, et jouer **depuis son ordinateur plutôt que depuis un navigateur** : une application pour ordinateur (chantier 4).
+
 ## Buts, non-buts, anti-buts
 
 **Buts**
@@ -26,7 +32,9 @@ Il a validé l'ordre des chantiers et l'approche réseau, et laisse le reste à 
 
 **Non-buts**
 - Retour en arrière (« rollback ») ou prédiction : écartés, trop gros et peu utiles pour un jeu de gestion.
-- Versus à 3 ou 4 joueurs, nouvelles cartes, version native.
+- Versus à 3 ou 4 joueurs, nouvelles cartes.
+- Version native en C du multijoueur : l'application pour ordinateur (chantier 4) reprend la page telle quelle.
+- Jouer sans aucun lien entre les ordinateurs (ni réseau ni câble) : impossible entre Mac et Windows ; la technique d'AirDrop (Mac seulement) est écartée.
 - Les améliorations ergonomiques elles-mêmes : seulement proposées dans le rapport, sauf les messages cassés ou incompréhensibles, réparés au chantier 1 ou 2.
 
 **Anti-buts** (échec même si « ça marche »)
@@ -102,12 +110,23 @@ Choix validé par le fondateur : **A + les réparations de C**.
 - La sauvegarde est compressée (gzip par `CompressionStream`, disponible dans les navigateurs et dans Node) avant l'envoi en morceaux, et le préfixe BR3S passe en version 2.
 - Mesurer le gain sur des sauvegardes Versus réelles. Si le gain est faible, documenter et ne pas compliquer.
 
+**Connexion directe entre joueurs (ajout du 22/12/2026)**
+- Les joueurs se connectent directement de navigateur à navigateur (WebRTC, canal de données) quand le réseau le permet. Sur le même Wi-Fi, c'est presque toujours le cas, et les échanges passent par la box, sans Cloudflare.
+- Le relais sert à se présenter : il transmet l'offre, la réponse et les candidats de connexion entre joueurs du même salon. C'est une évolution du relais, donc un redéploiement par le fondateur.
+- Le lockstep ne change pas de nature : mêmes messages, même ordre, mêmes contrôles. Seul le transport change. Si le canal direct n'existe pas, tombe ou s'il est plus lent, les messages repassent par le relais sans couper la partie, ni désynchroniser.
+- Le salon reste sur le relais (présence, code, arrivée et départ des joueurs, lobby) : la connexion directe ne remplace que le flux de la partie.
+- Pour internet, un serveur STUN public sert à découvrir l'adresse vue de l'extérieur. Pas de serveur TURN : si la connexion directe échoue, le relais existant joue ce rôle.
+- La page indique discrètement le chemin utilisé (« direct » ou « par le relais ») dans la fenêtre Multijoueur et dans le rapport de partie.
+
 **Mesure et validation**
 - Le relais en mémoire des tests reçoit un simulateur de réseau : latence (par exemple 50, 150, 300 ms), gigue, coupures courtes.
 - Critères : zéro divergence ; à 150 ms ± 50 ms, aucune attente visible (proportion de ticks bloqués sous un seuil à fixer) ; à 300 ms, partie qui avance sans « en attente » hors coupure.
 - Un test avec le vrai relais en ligne termine le chantier.
 
 ## Chantier 3 : audit complet et ergonomie
+
+- **Vérification de version** entre les joueurs, avant le lancement de la partie : si les versions diffèrent, un message clair dit qui doit mettre à jour (« ton ami a une version plus récente : rechargez la page » ; dans l'application : « mettez l'application à jour »). Indispensable avant le chantier 4, où l'application et le site peuvent ne pas être à la même version.
+- **Points reportés du chantier 1** : protection du relais contre les abus (`/rapport` : origine, salon, quota, erreurs du stockage, taille du corps), `Vary: Origin`, texte de la fenêtre Multijoueur qui peut passer sous les boutons, commentaire mal placé dans `menu.c`, moutons et zèbres qui bloquent la construction en multijoueur, scénario déterministe pour la route de Rome, options de jeu (`CONFIG_GP_*`) lues pendant la construction, orientation de la vue lue lors des réparations et démolitions.
 
 - **Relecture de tout le parcours** : page d'accueil, création et arrivée dans le salon, lobby « Prêt », menu Multijoueur (Coop/Versus/Campagne), partie, messages et avis, chat, vue des autres, fin de partie, récap, retour dans la partie, rechargement de page, plein écran, mobile si pertinent. Plus le relais (sécurité, limites, coûts, débit) et le moteur (état hors sauvegarde, débordements).
 - **Méthode** : lecture du code, essais dans un vrai navigateur (Playwright, deux onglets sur le relais local puis en ligne), relecture des documents existants (« Limites connues », « Laissé aux missions suivantes »).
@@ -116,9 +135,37 @@ Choix validé par le fondateur : **A + les réparations de C**.
   - Améliorations ergonomiques proposées, chacune avec son intérêt et sa taille.
 - Les correctifs bloquants trouvés dans les chantiers 1 et 2 sont faits ; le reste attend le choix du fondateur.
 
+## Chantier 4 : Brutus III pour ordinateur et multijoueur « En local » (ajout du 22/12/2026)
+
+**L'application**
+- Une application pour Mac (`.app`) et Windows (`.exe`), ouverte d'un double-clic, avec son icône, sans navigateur visible. Elle embarque la page du jeu telle quelle (Electron), donc solo, Coop, Versus et campagnes fonctionnent comme sur le site.
+- Le jeu est lu **directement dans le dossier Caesar III** de l'ordinateur, montré une seule fois au premier lancement puis mémorisé. Plus d'import ni de fichiers stockés dans un navigateur.
+- Elle joue « En ligne » sur le même relais que le site, avec des joueurs du site ou de l'application, à version égale (chantier 3). Le relais en ligne accepte donc aussi l'origine de l'application (redéploiement par le fondateur).
+- Elle prévient quand une nouvelle version est publiée et dit où la télécharger.
+- Pas de signature payante : au premier lancement, le Mac affiche « développeur non identifié » (clic droit puis Ouvrir) et Windows un avertissement SmartScreen. Le mode d'emploi le montre.
+
+**Le mode « En local »**
+- Dans le menu « Multijoueur », deux choix : **« En ligne »** (site et application) et **« En local »** (application seulement). Le nom « En local » a été choisi par le fondateur : plus clair que « Sans internet », car un Wi-Fi, même mauvais, entre en compte.
+- L'application de l'hôte fait tourner le relais elle-même, sur le réseau de la maison. Ce relais local se comporte comme celui de Cloudflare et passe les mêmes tests.
+- **Rien à partager** : les applications des autres joueurs trouvent la partie toute seules (annonce sur le réseau local) et affichent « Partie de <pseudo>, sur ce réseau ». Un code court sert de secours si la détection est bloquée par la box.
+- Liens possibles, du plus simple au plus débrouillard : le Wi-Fi de la box (même sans internet), le partage de connexion d'un téléphone, un câble réseau entre les deux ordinateurs.
+- **Chaque joueur utilise son propre exemplaire de Caesar III** : l'application de l'hôte ne transmet jamais les fichiers du jeu aux autres (règle 1 de PLAN.md).
+- Les rapports de partie, sans internet, sont rangés dans un dossier de l'hôte et envoyés plus tard si possible.
+
+**Le mode d'emploi**
+- Une page : installer l'application, montrer son dossier Caesar III, choisir « En local », cliquer sur la partie de l'hôte. Les liens réseau y sont présentés en commençant par le partage de connexion du téléphone. Aucune commande à taper.
+
+**Approches considérées (chantier 4)**
+
+| | Approche | Ce qu'elle coûte | Décision |
+|---|---|---|---|
+| A | **Application Electron** : la page, Node (relais local, lecture du dossier, annonce sur le réseau) dans une seule application | Environ 120 Mo, avertissement au premier lancement | **Retenue** |
+| B | Petit programme chez l'hôte qui sert la page en `http://192.168.…` | Réimport du jeu dans chaque navigateur, adresse qui change, page sans cadenas, programme à lancer à côté | Écartée |
+| C | Version native en C (SDL) | Tout le multijoueur en JS à récrire en C | Écartée |
+
 ## Organisation
 
-- Une branche par chantier, partant de `main` : `versus-divergences`, `reseau-tolerant`, puis `audit-multijoueur` pour le rapport (cette branche porte aussi ce document).
+- Une branche par chantier, partant de `main` : `versus-divergences` (fusionné le 22/12/2026), `reseau-tolerant`, `audit-multijoueur` pour le rapport, puis `application-ordinateur`.
 - Point d'étape au fondateur à la fin de chaque chantier ; fusion sur `main` et `push` seulement avec son accord.
 - Le relais n'est redéployé qu'avec son accord.
 
@@ -132,6 +179,8 @@ Choix validé par le fondateur : **A + les réparations de C**.
 - **Grandes vitesses** : la borne de D s'exprime en millisecondes de jeu (environ 600 ms), pas en groupes. À 500 %, D monte donc en groupes. La vitesse n'est pas plafonnée. La fenêtre d'acceptation des `TOUR` suit cette même borne, la même chez tous.
 - **Compatibilité** : la compression (BR3S v2) et la nouvelle fenêtre des `TOUR` font passer `VERSION_PROTOCOLE` de 1 à 2. Page et relais se déploient ensemble. Les parties en cours à ce moment sont coupées une fois, avec le message « version » déjà prévu, à rendre clair : « Une nouvelle version du jeu est en ligne : rechargez la page ».
 - **Blocages trouvés pendant l'audit** (chantier 3) : petits correctifs faits tout de suite (sécurité du relais, plantages) ; les gros sont seulement décrits dans le rapport.
+- **Ordre après le chantier 1** (22/12/2026) : `reseau-tolerant` part de `main`, puisque `versus-divergences` y est fusionné. Le chantier 4 vient après le chantier 3, parce qu'il a besoin de la vérification de version.
+- **Connexion directe dans le chantier 2** plutôt qu'à part : elle touche le même transport que le délai adaptatif, et ses tests utilisent le même simulateur de réseau.
 
 ## Laissé au constructeur
 
@@ -139,3 +188,5 @@ Choix validé par le fondateur : **A + les réparations de C**.
 - Comment rendre le test « humain » (interface scriptée existante ou nouvelles actions de rejouage).
 - La forme du garde-fou contre les écritures hors simulation.
 - La présentation exacte des nouveaux messages, en restant court, en français et sans jargon.
+- Le serveur STUN public utilisé pour la connexion directe.
+- La technique d'annonce sur le réseau local (mDNS ou diffusion UDP) et l'emballage de l'application.

@@ -175,6 +175,56 @@ test('charge de resynchronisation : la marque « divergence » voyage, la pause 
   }
 });
 
+// Chantier 2 : sauvegarde compressée dans la charge de resynchronisation.
+function sauvegardeCompressible(taille) {
+  const o = new Uint8Array(taille);
+  let a = 12345;
+  for (let i = 0; i < taille; i++) {
+    a = (Math.imul(a, 1103515245) + 12345) >>> 0;
+    o[i] = (a >>> 24) & 7; // 8 valeurs possibles, longues plages de zéros par endroits
+    if (i % 1000 < 400) o[i] = 0;
+  }
+  return o;
+}
+
+test('charge compressée : relue à l\'identique', () => {
+  const sauvegarde = sauvegardeCompressible(70000);
+  const charge = LS.fabriquerCharge(7, [0, 2], 300, true, sauvegarde, true);
+  assert.ok(charge.length < sauvegarde.length * 0.7, 'charge de ' + charge.length + ' octets');
+  const info = LS.lireCharge(charge);
+  assert.deepEqual(Array.from(info.sauvegarde), Array.from(sauvegarde));
+  assert.equal(info.epoque, 7);
+  assert.deepEqual(info.attendus, [0, 2]);
+  assert.equal(info.vitesse, 300);
+  assert.equal(info.pause, true);
+  assert.equal(info.divergence, true);
+});
+
+test('charge incompressible : envoyée telle quelle', () => {
+  const sauvegarde = new Uint8Array(20000);
+  for (let i = 0; i < sauvegarde.length; i++) sauvegarde[i] = Math.floor(Math.random() * 256);
+  const charge = LS.fabriquerCharge(1, [0, 1], 100, false, sauvegarde, false);
+  assert.ok(charge.length <= sauvegarde.length + 16, 'charge de ' + charge.length + ' octets');
+  assert.deepEqual(Array.from(LS.lireCharge(charge).sauvegarde), Array.from(sauvegarde));
+});
+
+test('charge qui gonfle au-delà de 8 Mo : refusée', () => {
+  const charge = LS.fabriquerCharge(1, [0, 1], 100, false, sauvegardeCompressible(70000), false);
+  // Longueur annoncée trop grande
+  const trop = charge.slice();
+  const p = 4 + 1 + 1 + 1 + 1 + 2 + 2 + 1; // magie, version, drapeaux, époque, n, 2 joueurs, vitesse, pause
+  new DataView(trop.buffer).setUint32(p, 9 * 1024 * 1024, true);
+  assert.equal(LS.lireCharge(trop), null);
+  // Longueur annoncée plus petite que ce que donne la décompression : refusée aussi
+  const menteuse = charge.slice();
+  new DataView(menteuse.buffer).setUint32(p, 1000, true);
+  assert.equal(LS.lireCharge(menteuse), null);
+  // Données compressées abîmées
+  const abimee = charge.slice();
+  for (let i = p + 4; i < p + 40; i++) abimee[i] ^= 0xff;
+  assert.equal(LS.lireCharge(abimee), null);
+});
+
 test('nouvelle partie : l\'alerte et les rapports de la précédente sont oubliés', async () => {
   const c = clientRapport(async () => true);
   diverger(c, 3);

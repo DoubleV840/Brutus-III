@@ -50,8 +50,16 @@ const REEL = RELAIS_URL !== '';
 const VITESSE = Number(opt('--vitesse', '500'));
 // Pour vérifier le mode réel SANS port : un « faux WebSocket » branché sur le relais en mémoire.
 const FAUX_WS = args.includes('--faux-ws');
+// Chantier 2 : --reseau=MOY:GIGUE : aller-retour MOY ms (± GIGUE) vers le relais en mémoire, pendant toute la partie
+// (chaque trajet en prend la moitié) ; --direct : canaux directs en mémoire entre joueurs (10 ms par trajet).
+const RESEAU = (args.find((a) => a.startsWith('--reseau=')) || '').slice('--reseau='.length);
+const LATENCE_BASE = RESEAU ? (() => {
+  const [moy, gigue] = RESEAU.split(':').map(Number);
+  return { min: Math.max(0, Math.round((moy - (gigue || 0)) / 2)), max: Math.round((moy + (gigue || 0)) / 2) };
+})() : null;
+const DIRECT = args.includes('--direct');
 // Constantes de PRODUCTION de web/lockstep.js (au lieu des délais accélérés du test) : empreinte tous les
-// 50 groupes, ping 20 s, coupure silencieuse à 45 s, attente 10 s, cadence réelle du jeu, pompe aussi
+// 50 groupes, ping 5 s, coupure silencieuse à 15 s, attente 3 s, cadence réelle du jeu, pompe aussi
 // déclenchée par les messages. Durée réelle : au moins 20 minutes à 200 % pour 225000 ticks.
 const PROD = args.includes('--constantes-production');
 const TEMPS_REEL = REEL || PROD; // le jeu suit l'horloge réelle (pas de « groupes dès qu'ils sont complets »)
@@ -121,7 +129,11 @@ class Relais {
     this.bloques = new Map(); // « code:joueur » → instant (ms) jusqu'auquel la reconnexion échoue
     this.stats = { binaires: 0, textes: 0, octets: 0, parType: {}, erreursEnvoyees: {}, remplacements: 0, departs: 0, arrivees: 0, retours: 0, retoursSansDepart: 0, jetes: 0 };
     this.dernierDepart = new Map(); // « code:joueur » → vrai si un joueur-parti a été annoncé depuis le dernier retour
-    this.latence = null; // { min, max } en ms par trajet (client → relais, relais → client) : cas « forte latence »
+    this.latence = LATENCE_BASE; // { min, max } en ms par trajet (client → relais, relais → client) : cas « forte latence »
+    this.idDirect = 0;
+    this.offresDirectes = new Map(); // id → bout initiateur en attente de réponse
+    this.boutsDirects = []; // bouts ouverts ou en cours d'ouverture
+    this.stats.direct = 0;
   }
 
   retarder(c, item, sens) {
@@ -170,10 +182,85 @@ class Relais {
     c.descendant.push(item);
   }
 
+  // Chantier 2 : canal direct en mémoire (même interface que canalWebRTC de lockstep.js). Un joueur dont la
+  // connexion au relais est muette (coupure silencieuse) l'est aussi en direct : c'est tout son réseau qui tombe.
+  canalDirect(local) {
+    const relais = this;
+    return {
+      ouvrir(joueur, initiateur, signaler, ecouteur) {
+        const bout = { local, distant: joueur, ecouteur, autre: null, ferme: false, ouvert: false, file: [], due: 0, ouvertureMs: 0 };
+        relais.boutsDirects.push(bout);
+        if (initiateur) {
+          bout.id = ++relais.idDirect;
+          relais.offresDirectes.set(bout.id, bout);
+          queueMicrotask(() => signaler({ offre: bout.id }));
+        }
+        return {
+          recevoirSignal(objet) {
+            if (bout.ferme || !objet) return;
+            if (objet.offre !== undefined) {
+              const initial = relais.offresDirectes.get(objet.offre);
+              if (!initial || initial.ferme) return;
+              relais.offresDirectes.delete(objet.offre);
+              bout.autre = initial;
+              initial.autre = bout;
+              signaler({ reponse: objet.offre });
+            } else if (objet.reponse !== undefined && bout.autre) {
+              bout.ouvertureMs = bout.autre.ouvertureMs = performance.now() + 10;
+            }
+          },
+          envoyer(octets) {
+            if (!bout.ouvert || bout.ferme || !bout.autre || bout.autre.ferme) return false;
+            bout.due = Math.max(bout.due, performance.now() + 10);
+            bout.autre.file.push({ dueMs: bout.due, m: new Uint8Array(octets) });
+            relais.stats.direct++;
+            return true;
+          },
+          fermer() {
+            relais.fermerDirect(bout);
+          },
+        };
+      },
+    };
+  }
+
+  fermerDirect(bout) {
+    if (bout.ferme) return;
+    bout.ferme = true;
+    const autre = bout.autre;
+    if (autre && !autre.ferme) {
+      autre.ferme = true;
+      queueMicrotask(() => autre.ecouteur.ferme());
+    }
+  }
+
+  joueurMuet(j) {
+    return this.conns.some((c) => c.joueur === j && c.silence && !c.fermeClient && !c.fermeRelais);
+  }
+
+  ticDirects(maintenant) {
+    for (const b of this.boutsDirects) {
+      if (b.ferme) continue;
+      if (!b.ouvert && b.ouvertureMs && b.ouvertureMs <= maintenant && b.autre && !b.autre.ferme) {
+        b.ouvert = true;
+        b.ecouteur.ouvert();
+      }
+      while (b.ouvert && !b.ferme && b.file.length && b.file[0].dueMs <= maintenant) {
+        const item = b.file.shift();
+        if (this.joueurMuet(b.local) || this.joueurMuet(b.distant)) continue;
+        b.ecouteur.message(item.m);
+      }
+    }
+    if (this.it % 1000 === 0) {
+      this.boutsDirects = this.boutsDirects.filter((b) => !b.ferme);
+    }
+  }
+
   // Un tour de boucle : le relais traite ce que les clients lui ont envoyé, puis livre aux clients.
   tic(it) {
     this.it = it;
     const maintenant = performance.now();
+    this.ticDirects(maintenant);
     const arrive = (item) => item.due <= it && !(item.dueMs > maintenant);
     for (const c of this.conns) {
       while (c.montant.length && arrive(c.montant[0])) {
@@ -283,7 +370,7 @@ class Relais {
 
   accepter(c, url) {
     const u = new URL(url);
-    if (u.searchParams.get('version') !== '1') {
+    if (u.searchParams.get('version') !== String(LS.VERSION_PROTOCOLE)) {
       return this.refuser(c, 'version');
     }
     const pseudo = (u.searchParams.get('pseudo') || '').slice(0, 20); // M12 : comme le relais (nettoyage en moins)
@@ -366,7 +453,7 @@ class Relais {
     this.descendre(c, { kind: 'ouvert' });
     this.descendre(c, {
       kind: 'msg',
-      m: JSON.stringify({ type: 'bienvenue', version: 1, code: salon.code, joueur, jeton: salon.jetons[joueur], joueursMax: salon.joueursMax, info: salon.info || '', reconnexion, joueurs: this.etatJoueurs(salon, this.actives(salon)) }),
+      m: JSON.stringify({ type: 'bienvenue', version: LS.VERSION_PROTOCOLE, code: salon.code, joueur, jeton: salon.jetons[joueur], joueursMax: salon.joueursMax, info: salon.info || '', reconnexion, joueurs: this.etatJoueurs(salon, this.actives(salon)) }),
     });
     if (reconnexion) {
       this.stats.retours++;
@@ -439,13 +526,14 @@ class Relais {
       this.descendre(c, { kind: 'msg', m: this.texteErreur('message-invalide') });
       return;
     }
-    if ((TYPES_POUR_TOUS.has(type) && dest !== 255) || (type === TYPE.SAUVEGARDE && c.joueur !== 0 && dest !== 0)) {
+    if ((TYPES_POUR_TOUS.has(type) && dest !== 255) || (type === TYPE.CONNEXION && dest >= 254) || (type === TYPE.SAUVEGARDE && c.joueur !== 0 && dest !== 0)) {
       this.descendre(c, { kind: 'msg', m: this.texteErreur('destinataire-interdit') });
       return;
     }
     this.stats.binaires++;
     this.stats.octets += octets.length;
     this.stats.parType[type] = (this.stats.parType[type] || 0) + 1;
+    if (type === TYPE.SAUVEGARDE) this.stats.octetsSauvegarde = (this.stats.octetsSauvegarde || 0) + octets.length;
     octets[1] = c.joueur; // le relais écrit l'émetteur
     for (const cible of this.actives(salon)) {
       if (dest === 255 || (dest === 254 && cible !== c) || dest === cible.joueur) {
@@ -582,6 +670,8 @@ const mismatches = [];
 let panne = null; // { epoque, tick } : la panne injectée
 
 const clientsBruts = {};
+const echantillons = {}; // chantier 2 : nom → { n, bloques, tick }
+let directsVus = false; // chantier 2 : tous les joueurs ont vu tous les autres en direct à un moment
 let menuCoop = null;
 const lobbyVu = {}; // lobby : la partie attend que tous soient prêts // Coop à 3 ou 4 : { joueurs, info } donnés par le menu
 const arrivees = {}; // joueur → état à son arrivée en cours de partie
@@ -676,6 +766,7 @@ class Client {
     this.lock = LS.creerLockstep(parametresLockstep(nom, {
       moteur: this.moteur,
       transport: REEL ? transportReel : relais,
+      canalDirect: DIRECT && !REEL ? relais.canalDirect(this.joueurAttendu) : undefined,
       horloge: { maintenant: () => performance.now() },
       stockage: this.stockage,
       journal: (l) => ecrire(`[${nom}] ${l}`),
@@ -857,6 +948,27 @@ async function principal() {
     for (const c of clients()) {
       c.pomper();
     }
+    if (RESEAU || DIRECT) echantillonner();
+  };
+  // Chantier 2 : toutes les 100 ms, qui a joué au moins un tick (« bloqué » sinon) et par quel chemin.
+  let dernierEchantillon = 0;
+  const echantillonner = () => {
+    const maintenant = performance.now();
+    if (maintenant - dernierEchantillon < 100) return;
+    dernierEchantillon = maintenant;
+    for (const c of clients()) {
+      const e = echantillons[c.nom] || (echantillons[c.nom] = { n: 0, bloques: 0, tick: -1 });
+      const t = c.tick();
+      if (c.s().actif && !c.moteur.enPause() && c.lock.etat().phase === 'jeu') {
+        e.n++;
+        if (t === e.tick) e.bloques++;
+      }
+      e.tick = t;
+    }
+    if (clients().every((c) => {
+      const ch = Object.values(c.lock.etat().chemins || {});
+      return ch.length === JOUEURS - 1 && ch.every((v) => v === 'direct');
+    })) directsVus = true;
   };
 
   // Salon : l'hôte crée, l'invité rejoint avec le code.
@@ -949,7 +1061,7 @@ async function principal() {
   // 2. coupure silencieuse de l'invité
   evenement('coupure silencieuse de l\'invité', 0.25, () => {
     coupureSilencieuse(invite);
-    // Production : la coupure n'est détectée qu'après 45 s sans message (morteMs).
+    // Production : la coupure n'est détectée qu'après 15 s sans message (morteMs).
     outage = { nom: 'coupure silencieuse invité', fin: performance.now() + (PROD ? 50000 : 6000) };
     attenteVue.silencieuse = false;
   });
@@ -1053,7 +1165,7 @@ async function principal() {
     if (outage) {
       const reste = outage.nom.includes('hôte') ? invite : hote;
       const e = reste.lock.etat();
-      if (e.phase === 'attente' && /en attente de/.test(e.texte)) {
+      if (e.phase === 'attente' && /en attente de/i.test(e.texte)) {
         if (outage.qui) {
           const cle = outage.nom.includes('simultanées') ? 'simultanees' : outage.nom.includes('silencieuse') ? 'silencieuse3' : 'propre3';
           // Coupures simultanées : on cumule les absents nommés (chacun attend le premier tour qui lui manque :
@@ -1174,7 +1286,7 @@ async function principal() {
 
   async function jouerComplements() {
     const res = {};
-    const ATT = PROD ? 25000 : 10000; // l'attente (« en attente de… ») s'affiche après 10 s en production
+    const ATT = PROD ? 25000 : 10000; // l'attente (« en attente de… ») s'affiche après 3 s en production (10 s avant le chantier 2)
     const enJeu = () => clients().every((c) => c.s().actif && c.lock.etat().phase === 'jeu' && c.s().epoque === hote.s().epoque);
     async function attendre(cond, msMax) {
       const t0 = performance.now();
@@ -1454,7 +1566,7 @@ async function principal() {
         maxLat = Math.max(maxLat, ...clients().map((c) => Math.max(0, ...Object.values(c.s().latences))));
         return false;
       }, 15000);
-      relais.latence = null;
+      relais.latence = LATENCE_BASE;
       const ticks = hote.tick() - t1;
       const retour = await attendre(enJeu, 30000);
       res.latence = { ticks, latenceMaxMesuree: maxLat, attente: attenteVueLatence, retour, divergences: mismatches.filter((m) => !m.attendue).length - reellesAvant };
@@ -1470,7 +1582,7 @@ async function principal() {
       hote.lock.forcerResync();
       const enCours = await attendre(() => invite.lock.etat().phase === 'resync' || Object.keys(invite.s().receptions || {}).length > 0, 5000);
       coupurePropre(invite, 800);
-      relais.latence = null;
+      relais.latence = LATENCE_BASE;
       const retour = await attendre(() => hote.s().epoque !== ep && enJeu(), 90000);
       const t1 = hote.tick();
       const suite = await attendre(() => hote.tick() > t1 + 300 && enJeu(), 30000);
@@ -1654,7 +1766,7 @@ function rapport(r, erreur) {
   const minEmpreintes = Math.max(1, Math.min(100, Math.floor(TICKS / (EMPREINTE_GROUPES * 5) / 2)));
   const L = [];
   if (PROD) {
-    L.push('MODE PRODUCTION : constantes de web/lockstep.js (ping 20 s, mort 45 s, attente 10 s, empreinte tous les 50 groupes), jeu à l\'horloge réelle.');
+    L.push('MODE PRODUCTION : constantes de web/lockstep.js (ping 5 s, mort 15 s, attente 3 s, empreinte tous les 50 groupes), jeu à l\'horloge réelle.');
   }
   const nbMoteurs = JOUEURS > 2 ? `${JOUEURS} moteurs` : 'deux moteurs';
   L.push(REEL ? `RAPPORT : test réseau avec le vrai relais (${nbMoteurs} wasm dans Node, WebSocket vers ${RELAIS_URL})` : `RAPPORT : test réseau sans port (${nbMoteurs} wasm dans Node, relais en mémoire)`);
@@ -1748,6 +1860,7 @@ function rapport(r, erreur) {
     }
   }
   const criteres = {
+    ...(DIRECT ? { 'chemins directs utilisés (chaque joueur voit tous les autres en direct)': directsVus } : {}),
     'pas d\'erreur': !erreur,
     'lobby : la partie attend que tous les joueurs soient prêts': !!(lobbyVu.arrivee && lobbyVu.hotePret),
     'zéro divergence réelle': !!r && reelles.length === 0,
@@ -1816,6 +1929,12 @@ function rapport(r, erreur) {
   if (rien(direct.reparations, 'ruines')) retirer('réparation d\'une ruine', 'aucune ruine réparable');
   const ok = Object.values(criteres).every(Boolean);
   L.push('');
+  L.push(`Chantier 2 : sauvegardes relayées (en mémoire) : ${relais.stats.parType[TYPE.SAUVEGARDE] || 0} morceaux, ${relais.stats.octetsSauvegarde || 0} octets.`);
+  if (RESEAU || DIRECT) {
+    L.push(`Chantier 2 : réseau ${RESEAU ? RESEAU + ' ms (aller-retour : moyenne et gigue)' : 'sans latence ajoutée'}${DIRECT ? ', canaux directs (10 ms par trajet)' : ''} ; ` +
+      `échantillons de 100 ms sans tick joué : ${Object.entries(echantillons).map(([n, e]) => `${n} ${e.n ? (100 * e.bloques / e.n).toFixed(1) : '?'} %`).join(', ')}` +
+      `${DIRECT ? ` ; messages en direct ${relais.stats.direct} ; tous en direct à un moment : ${directsVus ? 'oui' : 'NON'}` : ''}.`);
+  }
   if (INTERFACE) {
     L.push(`Interface active : ${tousLesClients.map((c) => `${c.nom} ${c.image || 0} images`).join(', ')} ; écritures hors simulation : ${ecrituresHorsSimulation}.`);
   }

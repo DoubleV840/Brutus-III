@@ -70,6 +70,10 @@ npm test && npx wrangler deploy
 npm run demo -- wss://brutus-relais.brutus-iii-serveur-multi.workers.dev   # vérification : deux clients sur le relais en ligne
 ```
 
+**Protocole 2** (chantier 2, 12/2026 : flux numéroté, connexion directe entre joueurs, resynchronisation compressée ; détails dans `docs/protocole.md`) : la page et le relais changent de version **ensemble**. La fusion sur `main` publie la page en protocole 2 ; déployer le relais juste après (commandes ci-dessus), sinon la page affiche « Une nouvelle version du jeu est en ligne : rechargez la page. » et ne se connecte pas.
+
+Essais du réseau : `bash outils/test-reseau-memoire.sh 60000 "Brutus - Deux rives" --versus --interface --reseau=150:50 --direct` (vrais moteurs, connexion moyenne simulée, canaux directs) ; `bash outils/test-direct-navigateur.sh` (connexion directe dans deux onglets de Chromium sans écran, sur le relais local).
+
 **Rapports de partie** (chantier 1, 12/2026) : la page envoie au relais le journal réseau quand une partie se désynchronise à répétition, ou quand un joueur clique « Signaler un problème » (détails : `docs/protocole.md`, « Rapports de partie »). Le relais les range 30 jours dans l'espace KV `RAPPORTS` de Cloudflare (créé le 22/12/2026, lié dans `serveur-multi/wrangler.jsonc` ; sans cette liaison, le relais répond 503 et la page affiche « Envoi impossible »).
 
 Lire les rapports :

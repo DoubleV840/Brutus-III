@@ -11,7 +11,7 @@ import { DurableObject } from "cloudflare:workers";
 // export pour un gestionnaire et refuse de charger le Worker). Constantes : ./protocole.js.
 import {
   ALPHABET_CODE, DEST_AUTRES, DEST_TOUS, ESSAIS_CREATION, FERMETURE, INFO_MAX, LONGUEUR_CODE, MESSAGES, nettoyerPseudo,
-  TAILLE_ENTETE, TAILLE_MAX_MESSAGE, TYPE, TYPES_CONNUS, TYPES_POUR_TOUS, VERSION_PROTOCOLE,
+  TAILLE_ENTETE, TAILLE_MAX_MESSAGE, TYPE, TYPES_CONNUS, TYPES_POUR_TOUS, TYPES_POUR_UN, VERSION_PROTOCOLE,
   RAPPORT_DUREE_S, RAPPORT_TAILLE_MAX, RAPPORTS_PAR_SALON, codeValide, origineAcceptee, rapportValide,
 } from "./protocole.js";
 
@@ -367,6 +367,7 @@ export class Salon extends DurableObject {
     // TOUR, VITESSE, EMPREINTE : à tous, émetteur compris. SAUVEGARDE : l'hôte l'envoie à
     // qui il veut ; un invité seulement à l'hôte (cas d'un hôte qui a rechargé sa page).
     if ((TYPES_POUR_TOUS.has(type) && dest !== DEST_TOUS)
+      || (TYPES_POUR_UN.has(type) && (dest === DEST_TOUS || dest === DEST_AUTRES))
       || (type === TYPE.SAUVEGARDE && a.joueur !== 0 && dest !== 0)) {
       envoyer(ws, erreurJson("destinataire-interdit"));
       return;
