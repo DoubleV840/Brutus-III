@@ -90,6 +90,10 @@ BRUTUS_RESEAU_EXPORT int brutus_reseau_test_fiches_stockage(void);
 
 /** Tests : fantôme de bâtiment sur chaque mouton ou zèbre au repos, sans changer la partie ; (essais << 16) | fautifs. */
 BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux(void);
+// Chantier 3 (tests) : 1 si l'option `cle` (config_key) fait partie de l'en-tête de partie.
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_cle_partagee(int cle);
+// Chantier 3 (tests) : animal au repos sur la case d'un chantier : poussé par la commande construire.
+BRUTUS_RESEAU_EXPORT int brutus_reseau_test_troupeaux_construction(void);
 
 /** Tests : charge la partie, joue un changement de mois, rend l'empreinte repliée (moteur ancien contre moteur neuf). */
 BRUTUS_RESEAU_EXPORT uint32_t brutus_reseau_test_mois(const char *chemin);

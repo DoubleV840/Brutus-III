@@ -1537,6 +1537,18 @@ async function principal() {
         return { essais: r >>> 16, fautifs: r & 0xffff };
       });
       dire(`  fantôme sur les troupeaux : ${JSON.stringify(direct.troupeaux)}`);
+      // Chantier 3 : toutes les options de jeu (CONFIG_GP_*) viennent de l'en-tête de partie, les mêmes chez tous.
+      // L'énumération de core/config.h donne leurs numéros ; une option d'affichage (CONFIG_UI_SHOW_GRID) reste locale.
+      {
+        const source = readFileSync(fileURLToPath(new URL('../moteur/src/core/config.h', import.meta.url)), 'utf8');
+        const enumeration = source.slice(source.indexOf('typedef enum {'), source.indexOf('} config_key;'));
+        const cles = [...enumeration.matchAll(/^\s*(CONFIG_[A-Z0-9_]+)\s*,/gm)].map((m) => m[1]);
+        const gp = cles.map((nom, i) => [nom, i]).filter(([nom]) => nom.startsWith('CONFIG_GP_'));
+        const locales = gp.filter(([, i]) => hote.M.ccall('brutus_reseau_test_cle_partagee', 'number', ['number'], [i]) !== 1).map(([nom]) => nom);
+        const grille = hote.M.ccall('brutus_reseau_test_cle_partagee', 'number', ['number'], [cles.indexOf('CONFIG_UI_SHOW_GRID')]);
+        direct.options = { gp: gp.length, locales, grillePartagee: grille };
+        dire(`  options de jeu : ${JSON.stringify(direct.options)}`);
+      }
       // Chantier 3 : les textes les plus longs de la fenêtre Multijoueur ne passent jamais sous les boutons.
       // Zone 0 : l'avis rouge de la fenêtre de partie (alerte + avis du moment) ; zone 1 : le texte de l'accueil.
       {
@@ -1617,6 +1629,12 @@ async function principal() {
       return { ruines: (r >>> 16) & 0xf, colonne: r >>> 20, reussies: (r >>> 8) & 0xff, fautives: r & 0xff };
     });
     dire(`  réparations selon le type local : ${JSON.stringify(direct.reparations)}`);
+    // Chantier 3 : mouton ou zèbre au repos sur un chantier, en multijoueur : poussé par la commande construire
+    direct.troupeauxConstruction = clients().map((c) => {
+      const r = c.M.ccall('brutus_reseau_test_troupeaux_construction', 'number', [], []);
+      return { animaux: r >>> 16, pousses: (r >>> 8) & 0xff, reussies: r & 0xff };
+    });
+    dire(`  animal au repos sur un chantier : ${JSON.stringify(direct.troupeauxConstruction)}`);
   }
   return { hote, invite, autres, evenements, faits, attenteVue, tick0, cible, direct, rechargeFaite, rechargeTrois, it, compl, premierInvite };
 }
@@ -1779,6 +1797,8 @@ function rapport(r, erreur) {
     'bouton « Réparer » d\'une ruine : la partie ne change pas hors simulation (commande)': !!(direct.boutonReparer && direct.boutonReparer.every((r) => r.fautifs === 0)),
     'réparation d\'une ruine : même résultat quel que soit le bâtiment choisi par le joueur': !!(direct.reparations && direct.reparations.every((r) => r.fautives === 0)),
     'fantôme sur les troupeaux : la partie ne change pas': !!(direct.troupeaux && direct.troupeaux.every((t) => t.fautifs === 0)),
+    'toutes les options de jeu (CONFIG_GP_*) sont celles de la partie': !!(direct.options && direct.options.gp > 40 && direct.options.locales.length === 0 && direct.options.grillePartagee === 0),
+    'animal au repos sur un chantier : poussé par la commande, 2e essai réussi': !!(direct.troupeauxConstruction && direct.troupeauxConstruction.every((t) => t.pousses === t.animaux && t.reussies > 0)),
     'textes de la fenêtre Multijoueur au-dessus des boutons': !!(direct.textes && direct.textes.every((t) => t.bas > 0 && t.bas <= t.max)),
     'fiches d\'entrepôts et de greniers : la partie ne change pas (accès à la route)': !!(direct.fiches && direct.fiches.every((f) => f.fautives === 0)),
     'tous les événements faits': evenements.every((e) => e.fait),
@@ -1835,6 +1855,7 @@ function rapport(r, erreur) {
   // (aucun entrepôt, aucun animal, aucune ruine) : « non vérifié » plutôt qu'un faux succès ou un faux échec.
   const rien = (liste, champ) => !!(liste && liste.every((r) => !r[champ]));
   if (rien(direct.fiches, 'ouvertes')) retirer('fiches d\'entrepôts', 'aucun entrepôt ni grenier dans la ville');
+  if (rien(direct.troupeauxConstruction, 'animaux')) retirer('animal au repos sur un chantier', 'aucun mouton ni zèbre qui puisse s\'écarter');
   if (rien(direct.troupeaux, 'essais')) retirer('fantôme sur les troupeaux', 'aucun animal près de la ville');
   if (rien(direct.tourisme, 'lieux')) retirer('changement de mois (tourisme)', 'aucun lieu de spectacle en service');
   if (rien(direct.boutonReparer, 'essais')) retirer('bouton « Réparer »', 'aucune ruine réparable');
