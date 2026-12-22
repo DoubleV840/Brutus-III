@@ -240,6 +240,13 @@ if(${TARGET_PLATFORM} STREQUAL "emscripten")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BRUTUS_SHELL_DIR}/lockstep.js")
         file(READ "${BRUTUS_SHELL_DIR}/lockstep.js" BRUTUS_LOCKSTEP_JS)
     endif()
+    # Chantier 4 : la partie de la page propre à l'application pour ordinateur (web/application.js), insérée de la
+    # même façon à la place du marqueur BRUTUS_APPLICATION_JS. Mêmes règles que lockstep.js.
+    set(BRUTUS_APPLICATION_JS "")
+    if(EXISTS "${BRUTUS_SHELL_DIR}/application.js")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BRUTUS_SHELL_DIR}/application.js")
+        file(READ "${BRUTUS_SHELL_DIR}/application.js" BRUTUS_APPLICATION_JS)
+    endif()
     configure_file(${BRUTUS_SHELL_IN} ${PROJECT_SOURCE_DIR}/res/shell.html)
 endif()
 

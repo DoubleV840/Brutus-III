@@ -239,6 +239,29 @@
         background-color: rgb(140, 40, 30);
       }
 
+      /* Chantier 4 : avis de nouvelle version (application pour ordinateur seulement) */
+      #miseAJour {
+        display: none;
+        position: fixed;
+        top: 8px;
+        right: 8px;
+        z-index: 4;
+        padding: 4px 8px 4px 12px;
+        border: 2px solid rgb(140, 40, 30);
+        border-radius: 6px;
+        background-color: rgba(245, 238, 222, 0.95);
+        color: rgb(60, 45, 35);
+        font: 11pt Georgia, "Times New Roman", serif;
+      }
+
+      #miseAJour button {
+        cursor: pointer;
+        border: 0;
+        background: none;
+        font-size: 13pt;
+        color: rgb(140, 40, 30);
+      }
+
       #OSD {
         display: none;
         position: absolute;
@@ -258,13 +281,13 @@
     <div id="infoLocation">
       <div>
         <h1>Brutus III</h1>
-        <p class="intro">
+        <p class="intro" id="intro">
           Caesar III dans ton navigateur, sur la base du moteur libre Augustus.<br>
           <b>Les fichiers originaux de Caesar III sont nécessaires</b> (ta propre copie du jeu :
           C3.sg2, c3.eng…). Ils ne sont pas fournis ici. Ils sont copiés une seule fois dans
           le stockage de ton navigateur et ne quittent jamais ton ordinateur.
         </p>
-        <div class="comment-jouer">
+        <div class="comment-jouer" id="commentJouer">
           <h2>Comment jouer</h2>
           <ol>
             <li><b>Avoir le jeu original</b> : Caesar III, acheté sur GOG ou Steam (quelques euros).
@@ -287,7 +310,7 @@
         <div id="chooseFolder">
           <div id="chooseMessage"></div>
           <input type="button" class="main" id="chooseButton" value="Choisir le dossier du jeu">
-          <small class="hint">ou glisse le dossier ici. C'est le dossier qui contient C3.sg2 et c3.eng.</small>
+          <small class="hint" id="chooseHint">ou glisse le dossier ici. C'est le dossier qui contient C3.sg2 et c3.eng.</small>
           <div id="chooseCancel" style="display: none">
             <input type="button" onclick="Module.showFirstScreen()" value="Annuler">
           </div>
@@ -295,10 +318,10 @@
         <div id="startOptions">
           <input type="button" class="main" onclick="Module.startGame()" value="Jouer">
           <div>
-            <input type="button" onclick="Module.showChooseFolder(true)" value="Changer de dossier du jeu">
-            <input type="button" class="red" onclick="Module.showSubWindow(confirmElement)" value="Tout effacer">
+            <input type="button" id="changerDossier" onclick="Module.showChooseFolder(true)" value="Changer de dossier du jeu">
+            <input type="button" id="toutEffacer" class="red" onclick="Module.showSubWindow(confirmElement)" value="Tout effacer">
           </div>
-          <small class="hint">« Changer de dossier » garde tes sauvegardes. « Tout effacer » supprime aussi les sauvegardes.</small>
+          <small class="hint" id="indiceAccueil">« Changer de dossier » garde tes sauvegardes. « Tout effacer » supprime aussi les sauvegardes.</small>
         </div>
         <div id="confirm">
           <div>Tout effacer : les fichiers du jeu <b>et toutes tes sauvegardes</b> stockés dans ce navigateur ?</div>
@@ -313,6 +336,8 @@
         Caesar III est une marque de ses propriétaires respectifs. Projet non officiel.
       </div>
     </div>
+    <div id="miseAJour"><span id="miseAJourTexte"></span> <a href="#" id="miseAJourLien">Télécharger</a>
+      <button type="button" id="miseAJourFermer" title="Fermer">&#x2715;</button></div>
     <div id="OSD">
       <span id="OSDSpinner" class="spinner small"></span>
       <span id="OSDStatus"></span>
@@ -321,6 +346,7 @@
     <button type="button" id="pleinEcran" title="Plein écran (Échap pour en sortir)">&#x26F6; Plein écran</button>
     <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
     <script type='text/javascript'>@BRUTUS_LOCKSTEP_JS@</script>
+    <script type='text/javascript'>@BRUTUS_APPLICATION_JS@</script>
     <script type='text/javascript'>
       // Point de montage IDBFS. Le nom de la base IndexedDB est ce chemin.
       // Gardé identique à Augustus ('/C3') : le moteur le reçoit en argument.
@@ -342,6 +368,68 @@
       var OSDElement = document.getElementById('OSD');
       var OSDSpinnerElement = document.getElementById('OSDSpinner');
       var OSDStatusElement = document.getElementById('OSDStatus');
+
+      // Chantier 4 : dans l'application pour ordinateur (application/), window.brutusApp est posé par l'application.
+      // Le jeu est alors lu dans le dossier Caesar III de l'ordinateur (web/application.js), sans IndexedDB, et le
+      // menu Multijoueur propose « En local ». Sur le site, appli vaut null et rien de cela ne s'exécute.
+      var appli = (typeof window !== 'undefined' && window.brutusApp) || null;
+      var appliFichiers = null;
+      var appliLocal = null;
+
+      function appliStockage(nom) {
+        try {
+          return window[nom] || null;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function appliPreparerAccueil() {
+        document.getElementById('intro').innerHTML =
+          "Caesar III sur ton ordinateur, sur la base du moteur libre Augustus.<br>" +
+          "<b>Les fichiers originaux de Caesar III sont nécessaires</b> (ta propre copie du jeu). Brutus III les lit " +
+          "directement dans ton dossier Caesar III : ils ne sont ni copiés ailleurs, ni envoyés à personne.";
+        document.getElementById('commentJouer').innerHTML = "<h2>Comment jouer</h2><ol>" +
+          "<li><b>Avoir le jeu original</b> : Caesar III, acheté sur GOG ou Steam, installé sur cet ordinateur.</li>" +
+          "<li><b>Montrer son dossier Caesar III</b>, une seule fois : il est mémorisé.</li>" +
+          "<li><b>Jouer à plusieurs</b> : « Jouer », puis le menu <b>Multijoueur</b>. « En ligne » : avec un code. " +
+          "« En local » : sur le même réseau, la partie de l'hôte apparaît toute seule.</li></ol>";
+        document.getElementById('chooseButton').value = 'Montrer mon dossier Caesar III';
+        document.getElementById('chooseHint').innerHTML = "Le dossier où Caesar III est installé (celui qui contient C3.sg2).";
+        document.getElementById('changerDossier').value = 'Changer de dossier Caesar III';
+        document.getElementById('toutEffacer').style.display = 'none';
+        document.getElementById('indiceAccueil').innerHTML = "Tes sauvegardes sont rangées dans le dossier de Brutus III : " +
+          "elles restent quand tu changes de dossier Caesar III.";
+      }
+
+      function appliChoisirDossier() {
+        Promise.resolve(appli.jeu.choisir()).then(function(r) {
+          if (r && r.ok) {
+            window.location.reload(); // le jeu repart du nouveau dossier
+          } else if (r && r.message) {
+            Module.showChooseFolder(gameIsInstalled(), r.message);
+          }
+        });
+      }
+
+      if (appli) {
+        appliPreparerAccueil();
+        if (appli.surMiseAJour) {
+          appli.surMiseAJour(function(m) {
+            var boite = document.getElementById('miseAJour');
+            document.getElementById('miseAJourTexte').innerHTML = 'Nouvelle version de Brutus III (' +
+              String(m.version).replace(/[^0-9.]/g, '') + ') :';
+            document.getElementById('miseAJourLien').addEventListener('click', function(ev) {
+              ev.preventDefault();
+              appli.ouvrirLien(m.url);
+            });
+            document.getElementById('miseAJourFermer').addEventListener('click', function() {
+              boite.style.display = 'none';
+            });
+            boite.style.display = 'block';
+          });
+        }
+      }
 
       // ---- Fichiers à copier ------------------------------------------------
       // Fichier repère : le dossier qui le contient est la racine du jeu
@@ -494,6 +582,10 @@
       }, false);
 
       document.getElementById('chooseButton').addEventListener('click', function() {
+        if (appli) {
+          appliChoisirDossier();
+          return;
+        }
         dirElement.click();
       }, false);
 
@@ -575,7 +667,7 @@
       // ---- Multijoueur : le client lockstep est dans web/lockstep.js (inséré ci-dessus). L'interface est la
       // fenêtre « Multijoueur » du jeu (moteur/src/multijoueur/menu.c) : la page lui pousse l'état du client
       // et exécute les actions qu'elle demande (créer, rejoindre, chat…).
-      var multi = { ls: null, minuterie: null };
+      var multi = { ls: null, minuterie: null, base: null, erreurLocale: '' };
       var MULTI_PHASES = ['inactif', 'connexion', 'salon', 'resync', 'jeu', 'attente', 'deconnecte',
         'recuperation', 'hors-ville', 'erreur'];
 
@@ -604,6 +696,19 @@
 
       // État du client → fenêtre du jeu.
       function multiAfficher(e) {
+        if (appliLocal) {
+          // Chantier 4 : en local, le code affiché est le code court de l'hôte ; erreurs « En local » (aucune partie…)
+          var vu = {};
+          for (var cle in e) {
+            vu[cle] = e[cle];
+          }
+          vu.code = appliLocal.suivre(e);
+          if (multi.erreurLocale && (e.phase === 'inactif' || e.phase === 'erreur')) {
+            vu.phase = 'erreur';
+            vu.texte = multi.erreurLocale;
+          }
+          e = vu;
+        }
         var phase = MULTI_PHASES.indexOf(e.phase);
         var avis = (e.alerte ? e.alerte + ' ' : '') + (e.avis || '');
         // Chantier 1 : texte court pour l'avertissement dans la ville (le texte complet va à la fenêtre Multijoueur)
@@ -649,6 +754,20 @@
           }
           var texte = multiAppel('brutus_menu_action_texte', [], [], 'string');
           var param = multiAppel('brutus_menu_action_parametre', [], [], 'number');
+          multi.erreurLocale = '';
+          if (appliLocal && appliLocal.estLocal() && (action === 1 || action === 2 || action === 11)) {
+            // Chantier 4 : « En local » : relais de l'hôte, partie trouvée sur le réseau ou code court
+            if (action === 1) {
+              multiLocalCreer(param >= 2 ? param : 2, texte, multiPseudo());
+            } else {
+              multiLocalRejoindre(action === 2 ? appliLocal.actionRejoindreCode(texte) : appliLocal.actionRejoindrePartie(param),
+                multiPseudo());
+            }
+            return;
+          }
+          if (appliLocal && (action === 1 || action === 2)) {
+            multiRedemarrer(multiBase()); // « En ligne » après une partie « En local »
+          }
           if (action === 1) {
             // M12 : le paramètre est le nombre de joueurs, le texte la ligne d'information (mode, carte, options)
             multi.ls.creer(param >= 2 ? param : 2, texte, multiPseudo());
@@ -671,6 +790,8 @@
             multi.ls.signalerProbleme().then(function(ok) {
               multiAppel('brutus_menu_signalement', ['number'], [ok ? 2 : 3]);
             });
+          } else if (action === 10 && appliLocal) {
+            appliLocal.choisir(param === 1); // chantier 4 : « En ligne » (0) / « En local » (1)
           }
           multiAfficher(multi.ls.etat());
         }
@@ -683,8 +804,68 @@
         }
       }
 
+      // Chantier 4 : en local, la partie se joue sur le relais de l'hôte. Le client est recréé quand le relais change.
+      function multiRedemarrer(base) {
+        if (multi.ls && multi.base === base) {
+          return;
+        }
+        multiArreter();
+        multi.base = base;
+        multiDemarrer();
+      }
+
+      function multiErreurLocale(texte) {
+        multi.erreurLocale = texte;
+        if (multi.ls) {
+          multiAfficher(multi.ls.etat());
+        }
+      }
+
+      function multiLocalCreer(places, info, pseudo) {
+        appliLocal.actionCreer(places).then(function(r) {
+          if (r.erreur) {
+            multiErreurLocale(r.erreur);
+            return;
+          }
+          multiRedemarrer(r.base);
+          multi.ls.creer(places, info, pseudo);
+          multiAfficher(multi.ls.etat());
+        });
+      }
+
+      function multiLocalRejoindre(promesse, pseudo) {
+        promesse.then(function(r) {
+          if (r.erreur) {
+            multiErreurLocale(r.erreur);
+            return;
+          }
+          multiRedemarrer(r.base);
+          multi.ls.rejoindre(r.code, pseudo);
+          multiAfficher(multi.ls.etat());
+        });
+      }
+
       function multiDemarrer() {
-        var base = multiBase();
+        if (appli && !appliLocal) {
+          appliLocal = BrutusApplication.creerLocal({
+            app: appli,
+            appelerC: function(nom) {
+              var valeurs = Array.prototype.slice.call(arguments, 1);
+              multiAppel(nom, valeurs.map(function(v) { return typeof v === 'number' ? 'number' : 'string'; }), valeurs);
+            },
+            session: appliStockage('sessionStorage'),
+            durable: appliStockage('localStorage')
+          });
+          var reprise = appliLocal.reprise();
+          if (reprise) {
+            multi.base = reprise.base; // rechargement pendant une partie « En local »
+            if (reprise.hote) {
+              appli.local.heberger();
+            }
+          }
+        }
+        var base = multi.base || multiBase();
+        multi.base = base;
         multiAppel('brutus_menu_disponible', ['number'], [base ? 1 : 0]);
         try {
           multiAppel('brutus_menu_pseudo_definir', ['string'], [localStorage.getItem('brutus-pseudo') || '']);
@@ -730,6 +911,12 @@
         };
         document.addEventListener('visibilitychange', multi.visibilite);
         multi.ls.reprendre();
+        if (appliLocal) {
+          var local = appliLocal.choixRetenu();
+          multiAppel('brutus_menu_local_disponible', ['number'], [1]);
+          multiAppel('brutus_menu_reseau_definir', ['number'], [local ? 1 : 0]);
+          appliLocal.choisir(local);
+        }
         multiAfficher(multi.ls.etat());
       }
 
@@ -877,7 +1064,7 @@
           Module.showSubWindow(startOptionsElement);
         },
         showChooseFolder: function(canCancel, message) {
-          if (!browserCanLoadFolder()) {
+          if (!appli && !browserCanLoadFolder()) {
             Module.setStatus("Ce navigateur ne permet pas de choisir un dossier.<br><br>" +
               "Utilise Chrome, Edge ou Firefox, en version récente.");
             return;
@@ -886,7 +1073,9 @@
           chooseCancelElement.style.display = canCancel && gameIsInstalled() ? 'block' : 'none';
           dirElement.value = null;
           Module.showSubWindow(chooseFolderElement);
-          addFileUploadEventListeners();
+          if (!appli) {
+            addFileUploadEventListeners(); // dans l'application, le dossier se montre avec le sélecteur de l'ordinateur
+          }
         },
         monitorRunDependencies: function(left) {
           this.totalDependencies = Math.max(this.totalDependencies, left);
@@ -923,6 +1112,8 @@
               "(code " + status + ").<br><br>Active l'accélération matérielle ou essaie un autre navigateur, " +
               "puis clique pour recharger la page. Les fichiers et les sauvegardes sont gardés.");
             reloadOnClick();
+          } else if (status && appli) {
+            Module.showChooseFolder(false, "Ces fichiers ne sont pas une installation valide de Caesar III. Montre un autre dossier.");
           } else if (status) {
             Module.setStatus("Ces fichiers ne sont pas une installation valide de Caesar III.<br><br>Nettoyage...");
             Module.clearPath(C3Dir, true);
@@ -934,7 +1125,60 @@
             Module.syncFS();
           }
         },
+        // Chantier 4 : dans l'application, le jeu est lu dans le dossier Caesar III ; /C3 reste en mémoire.
+        startFSApplication: function() {
+          Module.setStatus("Lecture du dossier Caesar III...");
+          try {
+            FS.mkdir(C3Dir);
+          } catch (e) {
+            // existe déjà
+          }
+          appliFichiers = BrutusApplication.creerFichiers({
+            FS: FS, racine: C3Dir, app: appli, utile: isUsefulFile,
+            fetch: function(url) { return fetch(url); },
+            surProgres: function(fait, total) { Module.setStatus('Lecture du jeu (' + fait + '/' + total + ')'); }
+          });
+          appliFichiers.charger().then(function(r) {
+            if (!r.ok) {
+              Module.showChooseFolder(false, r.message);
+            } else if (accueilDemande()) {
+              Module.showFirstScreen();
+            } else {
+              Module.startGame();
+            }
+          });
+        },
+        // Chantier 4 : ce que le moteur écrit part dans le dossier de l'application (sauvegardes, réglages).
+        syncFSApplication: function() {
+          if (!appliFichiers) {
+            return;
+          }
+          Module.syncingFS = true;
+          if (Module.running) {
+            Module.showOSD('Enregistrement...');
+          }
+          appliFichiers.persister().then(function() {
+            Module.syncingFS = false;
+            Module.clearOSD();
+            if (!Module.running) {
+              Module.showFirstScreen();
+            }
+          }, function(err) {
+            Module.syncingFS = false;
+            console.error(err);
+            var echec = "Échec de l'enregistrement (" + err + ") : sauvegarde à nouveau";
+            if (Module.running) {
+              Module.showOSD(echec);
+            } else {
+              Module.setStatus(echec + ".");
+            }
+          });
+        },
         startFS: function() {
+          if (appli) {
+            Module.startFSApplication();
+            return;
+          }
           Module.setStatus("Lecture du stockage du navigateur...");
           var hasIndexedDB = false;
           try {
@@ -985,6 +1229,10 @@
         // Si une synchro est déjà en cours, on en relance une à la fin : sinon une
         // sauvegarde écrite pendant la synchro précédente ne serait pas enregistrée.
         syncFS: function() {
+          if (appli) {
+            Module.syncFSApplication();
+            return;
+          }
           if (Module.syncingFS) {
             Module.syncPending = true;
             return;
