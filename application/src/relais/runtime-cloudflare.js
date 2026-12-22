@@ -146,6 +146,18 @@ export function brancher(client, reel) {
 }
 
 /**
+ * La poignée de main n'a pas abouti après le 101 du Worker (client parti entre-temps) : l'extrémité serveur est
+ * fermée comme le ferait Cloudflare, pour que le Worker libère la place (webSocketClose).
+ */
+export function abandonner(client) {
+  const ws = client.serveur;
+  if (ws.reel || ws.readyState === WebSocket.CLOSED) return;
+  ws.readyState = WebSocket.CLOSED;
+  ws.attente = [];
+  ws.surFermeture?.(1006, "", false);
+}
+
+/**
  * Espace de Durable Objects (liaison env.SALONS). Une instance de `Classe` par nom, créée à la première demande.
  * `env` est l'objet passé aux instances (il contient l'espace lui-même, ajouté par l'appelant).
  */

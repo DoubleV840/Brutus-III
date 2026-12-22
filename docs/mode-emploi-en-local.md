@@ -1,6 +1,6 @@
 # Jouer « En local » avec l'application Brutus III
 
-Pour jouer à plusieurs **sans internet**, sur le même réseau : à la maison, dans un train, en vacances.
+Pour jouer à plusieurs **sur le même réseau**, même sans internet : à la maison, dans un train, en vacances.
 Chaque joueur a besoin de **son ordinateur** et de **sa propre copie de Caesar III** (GOG ou Steam).
 
 ## 1. Installer l'application
@@ -21,8 +21,9 @@ Chaque joueur a besoin de **son ordinateur** et de **sa propre copie de Caesar I
 1. Lancer `Brutus-III-…-win-x64.exe`. Si Windows affiche « Windows a protégé votre ordinateur » :
    **Informations complémentaires** → **Exécuter quand même**. L'installation est automatique, une icône arrive
    sur le bureau.
-2. Quand le pare-feu demande si Brutus III peut communiquer sur le réseau : cocher **réseaux privés** et
-   cliquer **Autoriser**.
+2. Quand le pare-feu demande si Brutus III peut communiquer sur le réseau : cocher **les deux cases**
+   (réseaux privés **et** réseaux publics) puis cliquer **Autoriser**. Windows range souvent un partage de
+   connexion de téléphone dans les réseaux publics : sans la deuxième case, les autres ne verraient pas ta partie.
 
 ## 2. Montrer son dossier Caesar III (une seule fois)
 
@@ -55,7 +56,9 @@ Une seule de ces solutions suffit. Dans l'ordre, de la plus simple à la plus s�
 
 **Si la partie n'apparaît pas** : taper le code de l'hôte dans **« Ou avec son code »** puis **Rejoindre**.
 Si cela ne marche pas non plus : vérifier que tout le monde est sur le même réseau (étape 3) et que Brutus III a
-reçu l'autorisation du réseau local (Mac) ou du pare-feu (Windows).
+reçu l'autorisation du réseau local (Mac) ou du pare-feu (Windows). Sur Windows, si la question du pare-feu a été
+fermée trop vite : Démarrer → taper **« Autoriser une application via le pare-feu Windows »** → **Modifier les
+paramètres** → cocher **Privé** et **Public** sur la ligne Brutus III.
 
 ## Bon à savoir
 

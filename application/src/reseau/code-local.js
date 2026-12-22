@@ -9,6 +9,7 @@
 //   classe 3 : 169.254.b.c     (16 bits : câble direct, adresse que l'ordinateur se donne seul)
 //   indicePort : 0 à 7, port PORT_LOCAL + indicePort.
 // Le salon lui-même est demandé ensuite au relais de l'hôte (GET /local/partie).
+import dgram from "node:dgram";
 import os from "node:os";
 
 import { ALPHABET_CODE, codeValide, LONGUEUR_CODE } from "../../genere/serveur-multi/protocole.js";
@@ -77,24 +78,68 @@ export function decoderCodeLocal(code) {
 
 const RANG = [2, 1, 0, 3]; // ordre de préférence par classe : 192.168, 172.16/12, 10/8, 169.254
 
-/** Adresses IPv4 non internes de l'ordinateur : privées d'abord (box, partage de connexion), puis les autres. */
+// Cartes réseau virtuelles (machines virtuelles, WSL, Docker, VPN, partage Internet du Mac) : leur adresse privée
+// ne mène pas aux autres joueurs. Elles passent après les vraies cartes.
+const VIRTUELLES = /vEthernet|VirtualBox|vboxnet|VMware|vmnet|docker|bridge|utun|tun|tap|Hyper-V|WSL|Parallels|vnic|ZeroTier|Tailscale/i;
+
+/**
+ * Adresses IPv4 non internes de l'ordinateur : vraies cartes d'abord, privées d'abord (box, partage de connexion),
+ * puis les autres.
+ */
 export function adressesLocales(interfaces = os.networkInterfaces()) {
   const liste = [];
-  for (const adresses of Object.values(interfaces || {})) {
+  for (const [nom, adresses] of Object.entries(interfaces || {})) {
     for (const a of adresses || []) {
-      if ((a.family === "IPv4" || a.family === 4) && !a.internal && octets(a.address)) liste.push(a.address);
+      if ((a.family === "IPv4" || a.family === 4) && !a.internal && octets(a.address)) {
+        liste.push({ ip: a.address, virtuelle: VIRTUELLES.test(nom) });
+      }
     }
   }
-  const rang = (ip) => {
-    const c = classe(octets(ip));
-    return c < 0 ? 9 : RANG.indexOf(c);
+  const rang = (x) => {
+    const c = classe(octets(x.ip));
+    return (x.virtuelle ? 10 : 0) + (c < 0 ? 9 : RANG.indexOf(c));
   };
-  return liste.map((ip, i) => ({ ip, i })).sort((a, b) => rang(a.ip) - rang(b.ip) || a.i - b.i).map((x) => x.ip);
+  return liste.map((x, i) => ({ ...x, i })).sort((a, b) => rang(a) - rang(b) || a.i - b.i).map((x) => x.ip);
 }
 
-/** La première adresse de l'ordinateur qui peut avoir un code, ou null. */
-export function adresseDuCode(interfaces) {
-  return adressesLocales(interfaces).find((ip) => encoderCodeLocal(ip, 0) !== null) ?? null;
+/**
+ * L'adresse de l'ordinateur à mettre dans le code, ou null : celle de la route par défaut (`parDefaut`, voir
+ * adresseParDefaut) si elle est à l'ordinateur et peut avoir un code, sinon la première dans l'ordre ci-dessus.
+ */
+export function adresseDuCode(interfaces, parDefaut = null) {
+  const liste = adressesLocales(interfaces).filter((ip) => encoderCodeLocal(ip, 0) !== null);
+  return parDefaut && liste.includes(parDefaut) ? parDefaut : (liste[0] ?? null);
+}
+
+/**
+ * Adresse que l'ordinateur utiliserait pour sortir du réseau (route par défaut), ou null. Aucun paquet n'est envoyé :
+ * une socket UDP « connectée » suffit à le savoir, même sans internet tant que la box ou le téléphone fait la route.
+ */
+export function adresseParDefaut({ delaiMs = 500 } = {}) {
+  return new Promise((resoudre) => {
+    const s = dgram.createSocket("udp4");
+    const fin = (ip) => {
+      clearTimeout(minuterie);
+      try { s.close(); } catch { /* déjà fermée */ }
+      resoudre(ip);
+    };
+    const minuterie = setTimeout(() => fin(null), delaiMs);
+    s.on("error", () => fin(null));
+    try {
+      s.connect(53, "1.1.1.1", (e) => {
+        if (e) return fin(null);
+        try { fin(s.address().address); } catch { fin(null); }
+      });
+    } catch {
+      fin(null);
+    }
+  });
+}
+
+/** Code court de l'hôte dont le relais écoute sur `port`, avec le réseau du moment ; null s'il n'en a pas. */
+export function codePourPort(port, { interfaces = os.networkInterfaces(), parDefaut = null } = {}) {
+  const adresse = adresseDuCode(interfaces, parDefaut);
+  return adresse ? encoderCodeLocal(adresse, port - PORT_LOCAL) : null;
 }
 
 /**

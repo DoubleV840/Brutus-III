@@ -15,7 +15,7 @@ import { cheminSur, listerFichiers, trouverRacine } from "./dossier-jeu.js";
 import { derniereVersion } from "./mise-a-jour.js";
 import { envoyerRapportsEnAttente } from "./rapports-differes.js";
 import { demarrerRelaisLocal } from "./relais/relais-local.js";
-import { adresseDuCode, encoderCodeLocal, PORT_LOCAL, trouverParCode } from "./reseau/code-local.js";
+import { adresseParDefaut, codePourPort, trouverParCode } from "./reseau/code-local.js";
 import { creerAnnonceur, creerEcouteur, identifiantAnnonce, libellePartie } from "./reseau/decouverte.js";
 
 const ICI = path.dirname(fileURLToPath(import.meta.url));
@@ -120,21 +120,26 @@ async function servir(requete) {
 // --- « En local » ---
 const local = { relais: null, demarrage: null, codeLocal: null, annonceur: null, ecouteur: null, id: identifiantAnnonce() };
 
+// Le relais reste lancé tant que l'application est ouverte ; le code court est refait à chaque partie créée, avec
+// le réseau du moment (l'ordinateur a pu changer de réseau entre deux parties).
 async function heberger() {
   if (!local.demarrage) {
-    local.demarrage = (async () => {
-      const vars = {};
-      local.relais = await demarrerRelaisLocal({ vars, dossierRapports: dossiers().rapports });
-      const adresse = adresseDuCode();
-      local.codeLocal = adresse ? encoderCodeLocal(adresse, local.relais.port - PORT_LOCAL) : null;
-      return { base: local.relais.base, codeLocal: local.codeLocal };
-    })().catch((e) => {
-      console.error("[relais local]", e);
+    local.demarrage = demarrerRelaisLocal({ vars: {}, dossierRapports: dossiers().rapports }).then((relais) => {
+      local.relais = relais;
+    });
+    local.demarrage.catch(() => {
       local.demarrage = null;
-      return { erreur: "Le relais de cette partie n'a pas pu démarrer." };
     });
   }
-  return local.demarrage;
+  try {
+    await local.demarrage;
+    local.codeLocal = codePourPort(local.relais.port, { parDefaut: await adresseParDefaut() });
+    journal("relais", local.relais.base, "code", local.codeLocal);
+    return { base: local.relais.base, codeLocal: local.codeLocal };
+  } catch (e) {
+    console.error("[relais local]", e);
+    return { erreur: "Le relais de cette partie n'a pas pu démarrer." };
+  }
 }
 
 const VERSION_PROTOCOLE = await import(pathToFileURL(path.join(ICI, "..", "genere", "serveur-multi", "protocole.js")).href)

@@ -11,7 +11,7 @@ import path from "node:path";
 import { WebSocketServer } from "ws";
 
 import { PORT_LOCAL } from "../reseau/code-local.js";
-import { brancher, creerEspaceSalons, creerKvFichiers, Response } from "./runtime-cloudflare.js";
+import { abandonner, brancher, creerEspaceSalons, creerKvFichiers, Response } from "./runtime-cloudflare.js";
 
 const GENERE = path.resolve(import.meta.dirname, "..", "..", "genere", "serveur-multi");
 
@@ -58,6 +58,10 @@ function lireCorps(req) {
     req.on("end", () => resoudre(Buffer.concat(morceaux)));
     req.on("error", rejeter);
   });
+}
+
+function cleValide(cle) {
+  return typeof cle === "string" && /^[A-Za-z0-9+/]{22}==$/.test(cle) && Buffer.from(cle, "base64").length === 16;
 }
 
 function ecouter(serveur, hote, ports) {
@@ -125,13 +129,28 @@ export async function demarrerRelaisLocal({ hote = "0.0.0.0", ports = PORTS_LOCA
     socket.on("error", () => {});
     let reponse;
     try {
-      reponse = await worker.fetch(versRequete(req, null), env);
+      // Poignée de main WebSocket invalide : refusée avant le Worker (sinon il donnerait une place à un fantôme).
+      const cle = req.headers["sec-websocket-key"];
+      reponse = req.headers["sec-websocket-version"] !== "13" || !cleValide(cle)
+        ? new Response("Poignée de main WebSocket invalide.\n", { status: 400 })
+        : await worker.fetch(versRequete(req, null), env);
     } catch (e) {
       console.error("[relais local]", e);
       reponse = new Response("Erreur du relais local.\n", { status: 500 });
     }
     if (reponse.status === 101 && reponse.webSocket) {
-      wss.handleUpgrade(req, socket, tete, (reel) => brancher(reponse.webSocket, reel));
+      let branche = false;
+      socket.once("close", () => {
+        if (!branche) abandonner(reponse.webSocket);
+      });
+      if (socket.destroyed) {
+        abandonner(reponse.webSocket);
+        return;
+      }
+      wss.handleUpgrade(req, socket, tete, (reel) => {
+        branche = true;
+        brancher(reponse.webSocket, reel);
+      });
       return;
     }
     const corps = Buffer.from(await reponse.arrayBuffer());

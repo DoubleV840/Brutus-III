@@ -5,6 +5,7 @@
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -100,6 +101,33 @@ describe("port : relais local", () => {
     } finally {
       await a.arreter();
       await b.arreter();
+    }
+  });
+
+  test("port : une poignée de main WebSocket ratée ne laisse pas de joueur fantôme", async () => {
+    const r = await demarrerRelaisLocal({ hote: "127.0.0.1", ports: [0], dossierRapports: temporaire() });
+    try {
+      const hote = ClientRelais.creer(r.base, { pseudo: "Willi", joueurs: 2 });
+      ouverts.push(hote);
+      const { code } = await hote.bienvenue();
+      const reponse = await new Promise((resoudre) => {
+        const s = net.connect(r.port, "127.0.0.1", () => {
+          s.write(`GET /rejoindre/${code}?version=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+            "Origin: brutus://jeu\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: x\r\n\r\n");
+        });
+        let lu = "";
+        s.on("data", (d) => { lu += d; });
+        s.on("close", () => resoudre(lu));
+        s.on("error", () => resoudre(lu));
+        setTimeout(() => s.destroy(), 1500);
+      });
+      assert.match(reponse, /^HTTP\/1\.1 400/);
+      await new Promise((x) => setTimeout(x, 200));
+      const invite = ClientRelais.rejoindre(r.base, code, { origine: "brutus://jeu" });
+      ouverts.push(invite);
+      assert.equal((await invite.bienvenue()).joueur, 1, "la place est restée libre");
+    } finally {
+      await r.arreter();
     }
   });
 });

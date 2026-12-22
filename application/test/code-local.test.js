@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 
 import { ALPHABET_CODE } from "../../serveur-multi/src/protocole.js";
-import { adresseDuCode, adressesLocales, decoderCodeLocal, encoderCodeLocal, trouverParCode } from "../src/reseau/code-local.js";
+import { adresseDuCode, adressesLocales, codePourPort, decoderCodeLocal, encoderCodeLocal, trouverParCode } from "../src/reseau/code-local.js";
 
 describe("code local", () => {
   test("aller-retour pour chaque famille d'adresses privées et chaque port", () => {
@@ -45,6 +45,31 @@ describe("code local", () => {
     assert.deepEqual(adressesLocales(interfaces), ["192.168.1.23", "10.0.0.8", "169.254.3.4", "100.70.1.2"]);
     assert.equal(adresseDuCode(interfaces), "192.168.1.23");
     assert.equal(adresseDuCode({ utun3: interfaces.utun3 }), null);
+  });
+});
+
+describe("adresse du code : la vraie carte réseau, pas une carte virtuelle", () => {
+  const v4 = (address) => [{ address, family: "IPv4", internal: false }];
+  test("VirtualBox, WSL, Hyper-V, VMware passent après la vraie carte", () => {
+    assert.equal(adresseDuCode({ "Wi-Fi": v4("172.20.10.3"), "VirtualBox Host-Only Network": v4("192.168.56.1") }), "172.20.10.3");
+    assert.equal(adresseDuCode({ Ethernet: v4("10.0.0.12"), "vEthernet (WSL)": v4("172.27.144.1") }), "10.0.0.12");
+    assert.equal(adresseDuCode({ vmnet8: v4("192.168.200.1"), en0: v4("10.1.2.3"), bridge100: v4("192.168.2.1") }), "10.1.2.3");
+    assert.equal(adresseDuCode({ "VMware Network Adapter VMnet1": v4("192.168.10.1") }), "192.168.10.1", "seule adresse : gardée");
+  });
+
+  test("l'adresse de la route par défaut passe en premier si elle est à l'ordinateur", () => {
+    const interfaces = { en0: v4("192.168.1.5"), en5: v4("10.0.0.3") };
+    assert.equal(adresseDuCode(interfaces, "10.0.0.3"), "10.0.0.3");
+    assert.equal(adresseDuCode(interfaces, "8.8.8.8"), "192.168.1.5", "adresse étrangère ignorée");
+    assert.equal(adresseDuCode(interfaces, null), "192.168.1.5");
+  });
+
+  test("le code suit le réseau du moment (maison puis train)", () => {
+    const maison = codePourPort(47801, { interfaces: { en0: v4("192.168.1.10") } });
+    const train = codePourPort(47801, { interfaces: { en0: v4("172.20.10.2") } });
+    assert.notEqual(maison, train);
+    assert.deepEqual(decoderCodeLocal(train), { ip: "172.20.10.2", port: 47801 });
+    assert.equal(codePourPort(47801, { interfaces: { utun3: v4("100.70.1.2") } }), null);
   });
 });
 
