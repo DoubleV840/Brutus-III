@@ -12,7 +12,7 @@ const LS = require(path.join(__dirname, '..', 'lockstep.js'));
 const MS_TICK_100 = LS.msParTick(100);
 
 function resume(m) {
-  return `fractions bloquées ${m.fractionBloquee.map((f) => (100 * f).toFixed(1) + ' %').join(', ')}, ticks ${m.ticks.join(', ')}, ` +
+  return `arrêts > 100 ms ${(m.arrets || []).join(', ')}, fractions bloquées ${m.fractionBloquee.map((f) => (100 * f).toFixed(1) + ' %').join(', ')}, ticks ${m.ticks.join(', ')}, ` +
     `divergences ${m.divergences}, attentes vues ${m.attentesVues}, D ${m.D.join(', ')}`;
 }
 
@@ -25,7 +25,7 @@ test('latence nulle : 2 joueurs, 60 s de jeu à 100 %, aucune divergence, aucun 
   for (const f of m.fractionBloquee) assert.ok(f < 0.01, resume(m));
 });
 
-test('150 ± 50 ms d\'aller-retour vers le relais : fluide', { todo: 'chantier 2, tâche 4 (cadence souple : le joueur en avance doit ralentir)' }, () => {
+test('150 ± 50 ms d\'aller-retour vers le relais : fluide', () => {
   const r = creerReseau({ joueurs: 2, latenceMs: 150, gigueMs: 50, graine: 2 });
   r.avancer(120000);
   const m = r.mesures();
@@ -130,7 +130,7 @@ test('D redescend lentement quand le réseau s\'améliore', () => {
   assert.equal(r.mesures().divergences, 0);
 });
 
-test('latences différentes selon le joueur : aucune divergence, fluide', { todo: 'chantier 2, tâche 4 (cadence souple : le joueur en avance doit ralentir)' }, () => {
+test('latences différentes selon le joueur : aucune divergence, fluide', () => {
   const r = creerReseau({ joueurs: 2, graine: 9, latences: { 0: { latenceMs: 20, gigueMs: 0 }, 1: { latenceMs: 250, gigueMs: 40 } } });
   r.avancer(60000);
   const m = r.mesures();
@@ -170,4 +170,27 @@ test('grande vitesse : D en groupes plus grand à 500 %, toujours sous 600 ms de
     assert.ok(d <= dMax(500), `D (${d}) au-delà de 600 ms de jeu (${dMax(500)} groupes)`);
   }
   assert.equal(m.divergences, 0, resume(m));
+});
+
+// ---------------------------------------------------------------- tâche 4 : cadence souple
+
+test('cadence souple : au moins deux fois moins d\'arrêts nets', () => {
+  const avec = creerReseau({ joueurs: 2, latenceMs: 250, gigueMs: 80, graine: 13 });
+  const sans = creerReseau({ joueurs: 2, latenceMs: 250, gigueMs: 80, graine: 13, lockstep: { cadenceSouple: false } });
+  avec.avancer(90000);
+  sans.avancer(90000);
+  const a = avec.mesures(), b = sans.mesures();
+  const na = a.arrets.reduce((x, y) => x + y, 0), nb = b.arrets.reduce((x, y) => x + y, 0);
+  console.log(`  cadence souple : ${na} arrêts avec, ${nb} sans`);
+  assert.ok(nb > 0, 'le cas sans cadence souple devrait avoir des arrêts : ' + resume(b));
+  assert.ok(2 * na <= nb, `avec ${na}, sans ${nb} ; ` + resume(a));
+  assert.equal(a.divergences, 0, resume(a));
+});
+
+test('cadence souple : jamais plus de 20 % plus lente', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 120, gigueMs: 30, graine: 14 });
+  r.avancer(60000);
+  const m = r.mesures();
+  const attendus = m.jeuMs[0] / MS_TICK_100;
+  for (const n of m.ticks) assert.ok(n >= 0.8 * attendus, `${n} ticks sur ${Math.round(attendus)} ; ` + resume(m));
 });

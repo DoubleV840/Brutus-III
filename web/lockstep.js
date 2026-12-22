@@ -70,6 +70,7 @@
     recuperationMs: 60000, // hôte qui attend sa partie auprès d'un invité : au-delà, il abandonne
     pomperSurMessage: false, // page : traiter aussi à chaque message reçu (les minuteries d'un onglet masqué sont ralenties)
     libre: false, // tests : pas de cadencement, les groupes se jouent dès qu'ils sont complets
+    cadenceSouple: true, // chantier 2 : ticks jusqu'à 20 % plus lents quand la réserve de groupes complets baisse
     chemin: "/tmp/brutus-reseau.svx",
     joueurs: 2,
     // M7 (Coop)
@@ -1379,7 +1380,7 @@
         }
         var moyenne = somme / l.length;
         var ecart = Math.sqrt(Math.max(0, carres / l.length - moyenne * moyenne));
-        besoin = Math.max(besoin, moyenne / 2 + Math.max(MARGE_MIN_MS, 2 * ecart));
+        besoin = Math.max(besoin, moyenne / 2 + Math.max(MARGE_MIN_MS, msGroupe, 2 * ecart));
       }
       return Math.min(dMax, Math.max(D, Math.ceil(besoin / msGroupe)));
     }
@@ -2089,6 +2090,26 @@
       journal("ville quittée : copie de la partie gardée (tick " + s.copieQuittee.tick + ")");
     }
 
+    // Chantier 2 : nombre de groupes complets d'avance, après celui qui se joue (0, 1 ou 2 et plus).
+    function reserveGroupes() {
+      var n = 0;
+      while (n < 2 && groupeComplet(s.prochain + n)) {
+        n++;
+      }
+      return n;
+    }
+
+    // Durée d'un tick : celle de la vitesse commune, allongée jusqu'à 20 % quand la réserve baisse. Le joueur qui a
+    // pris de l'avance sur les autres recule ainsi doucement au lieu de jouer par à-coups au rythme de leurs TOUR.
+    // Rien ne change dans les commandes appliquées : seule l'heure à laquelle les ticks se jouent bouge.
+    function dureeTick() {
+      var ms = msParTick(moteur.vitesse());
+      if (!o.cadenceSouple) {
+        return ms;
+      }
+      return reserveGroupes() === 0 ? ms * 1.2 : ms;
+    }
+
     function jouer(t) {
       if (villeQuittee()) {
         if (s.joueur === 0 && nouvelleVille() && s.resyncEnAttente === null && s.connecte) {
@@ -2122,7 +2143,7 @@
         faits++;
         s.dernierProgres = t;
         if (!o.libre) {
-          s.echeance += msParTick(moteur.vitesse());
+          s.echeance += dureeTick();
         }
       }
       if (!o.libre) {

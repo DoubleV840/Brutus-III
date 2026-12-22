@@ -406,7 +406,9 @@ function creerReseau(options) {
   };
   const relais = new MiniRelais(r);
   const clients = [];
-  const mesure = { jeuMs: [], blocageMs: [], attentesVues: 0 };
+  // Ce que voit le joueur : blocageMs = temps passé dans un trou de plus de 2 ticks sans tick joué (personnages figés
+// ou qui avancent par à-coups) ; arrets = trous de plus de 100 ms entre deux ticks joués.
+const mesure = { jeuMs: [], blocageMs: [], attentesVues: 0, dernierTick: [], ticksVus: [], arrets: [] };
 
   function nouveauClient(j, stockage) {
     const moteur = fauxMoteur(j);
@@ -429,6 +431,9 @@ function creerReseau(options) {
     clients.push(nouveauClient(j));
     mesure.jeuMs.push(0);
     mesure.blocageMs.push(0);
+    mesure.dernierTick.push(0);
+    mesure.ticksVus.push(0);
+    mesure.arrets.push(0);
   }
 
   function pas(compter) {
@@ -443,10 +448,19 @@ function creerReseau(options) {
         c.prochaineCmd = r.t + Math.round(1000 * c.aleaCmd());
       }
       c.lock.pomper();
-      if (compter && s.actif && !c.moteur.enPause()) {
+      const joues = c.moteur._m.ticksJoues;
+      if (!compter || !s.actif || c.moteur.enPause()) {
+        mesure.dernierTick[c.j] = r.t;
+      } else {
         mesure.jeuMs[c.j]++;
-        if (s.echeance <= r.t) mesure.blocageMs[c.j]++;
+        if (joues !== mesure.ticksVus[c.j]) {
+          if (r.t - mesure.dernierTick[c.j] > 100) mesure.arrets[c.j]++;
+          mesure.dernierTick[c.j] = r.t;
+        } else if (r.t - mesure.dernierTick[c.j] > 2 * LS.msParTick(c.moteur.vitesse())) {
+          mesure.blocageMs[c.j]++;
+        }
       }
+      mesure.ticksVus[c.j] = joues;
     }
     if (compter && r.t % 100 === 0) {
       for (const c of clients) {
@@ -511,6 +525,7 @@ function creerReseau(options) {
         etatsIdentiques,
         frontieresComparees: communs.length,
         attentesVues: mesure.attentesVues,
+        arrets: mesure.arrets.slice(),
         D: clients.map((c) => (typeof c.lock.interne.D === 'number' ? c.lock.interne.D : 2)),
       };
     },
