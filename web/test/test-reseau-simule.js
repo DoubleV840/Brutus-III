@@ -194,3 +194,51 @@ test('cadence souple : jamais plus de 20 % plus lente', () => {
   const attendus = m.jeuMs[0] / MS_TICK_100;
   for (const n of m.ticks) assert.ok(n >= 0.8 * attendus, `${n} ticks sur ${Math.round(attendus)} ; ` + resume(m));
 });
+
+// ---------------------------------------------------------------- tâche 5 : coupures
+
+test('coupure silencieuse détectée en moins de 16 s', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 40, gigueMs: 10, graine: 15 });
+  r.avancer(10000);
+  const debut = r.t;
+  r.silence(1, 30000);
+  let detectee = -1;
+  for (let i = 0; i < 40000 && detectee < 0; i += 100) {
+    r.avancer(100);
+    if (r.clients[1].lock.stats.coupuresSilencieuses > 0) detectee = r.t - debut;
+  }
+  assert.ok(detectee >= 0 && detectee < 16000, 'détectée après ' + detectee + ' ms');
+});
+
+test('reconnexion immédiate quand le réseau revient', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 40, gigueMs: 0, graine: 16 });
+  r.avancer(10000);
+  r.couper(1, 4000); // essais à +0, +1 s, +3 s (refusés), puis le suivant à +7 s
+  r.avancer(4100);
+  assert.equal(r.clients[1].lock.interne.connecte, false);
+  r.clients[1].lock.reconnecterMaintenant();
+  r.avancer(500);
+  assert.equal(r.clients[1].lock.interne.connecte, true, 'reconnexion attendue tout de suite');
+});
+
+test('message d\'attente : nom, durée, reconnexion', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 40, gigueMs: 0, graine: 17 });
+  r.avancer(10000);
+  r.couper(1, 60000);
+  r.avancer(6000);
+  const e = r.clients[0].lock.etat();
+  assert.equal(e.phase, 'attente');
+  assert.match(e.texte, /En attente de Joueur1 depuis [5-7] s : reconnexion…/);
+  assert.ok(e.avisVille && e.avisVille.length <= 50, 'avertissement court attendu : ' + e.avisVille);
+  assert.match(e.avisVille, /Joueur1/);
+});
+
+test('message d\'attente sans coupure : nom et durée', () => {
+  const r = creerReseau({ joueurs: 2, latenceMs: 40, gigueMs: 0, graine: 18 });
+  r.avancer(10000);
+  r.silence(1, 60000); // place encore « connectée » pour le relais : on attend sans savoir pourquoi
+  r.avancer(5000);
+  const e = r.clients[0].lock.etat();
+  assert.equal(e.phase, 'attente');
+  assert.match(e.texte, /^En attente de Joueur1 depuis \d+ s$/);
+});

@@ -726,9 +726,20 @@
           }
           var actif = multi.ls.etat().actif;
           document.title = document.hidden && actif ? '(onglet masqué : partie multijoueur ralentie) ' + multi.titre : multi.titre;
+          if (!document.hidden) {
+            multi.ls.reconnecterMaintenant(); // chantier 2 : de retour sur l'onglet, on retente tout de suite
+          }
           multiPomper();
         };
         document.addEventListener('visibilitychange', multi.visibilite);
+        // Chantier 2 : le réseau revient (Wi-Fi retrouvé) : reconnexion immédiate, sans attendre l'essai suivant.
+        multi.enLigne = function() {
+          if (multi.ls) {
+            multi.ls.reconnecterMaintenant();
+            multiPomper();
+          }
+        };
+        window.addEventListener('online', multi.enLigne);
         multi.ls.reprendre();
         multiAfficher(multi.ls.etat());
       }
@@ -740,6 +751,7 @@
         clearInterval(multi.minuterie);
         cancelAnimationFrame(multi.raf);
         document.removeEventListener('visibilitychange', multi.visibilite);
+        window.removeEventListener('online', multi.enLigne);
         document.title = multi.titre;
         multi.ls.quitter();
         multi.ls = null;

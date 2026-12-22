@@ -51,7 +51,7 @@ const VITESSE = Number(opt('--vitesse', '500'));
 // Pour vérifier le mode réel SANS port : un « faux WebSocket » branché sur le relais en mémoire.
 const FAUX_WS = args.includes('--faux-ws');
 // Constantes de PRODUCTION de web/lockstep.js (au lieu des délais accélérés du test) : empreinte tous les
-// 50 groupes, ping 20 s, coupure silencieuse à 45 s, attente 10 s, cadence réelle du jeu, pompe aussi
+// 50 groupes, ping 5 s, coupure silencieuse à 15 s, attente 3 s, cadence réelle du jeu, pompe aussi
 // déclenchée par les messages. Durée réelle : au moins 20 minutes à 200 % pour 225000 ticks.
 const PROD = args.includes('--constantes-production');
 const TEMPS_REEL = REEL || PROD; // le jeu suit l'horloge réelle (pas de « groupes dès qu'ils sont complets »)
@@ -949,7 +949,7 @@ async function principal() {
   // 2. coupure silencieuse de l'invité
   evenement('coupure silencieuse de l\'invité', 0.25, () => {
     coupureSilencieuse(invite);
-    // Production : la coupure n'est détectée qu'après 45 s sans message (morteMs).
+    // Production : la coupure n'est détectée qu'après 15 s sans message (morteMs).
     outage = { nom: 'coupure silencieuse invité', fin: performance.now() + (PROD ? 50000 : 6000) };
     attenteVue.silencieuse = false;
   });
@@ -1654,7 +1654,7 @@ function rapport(r, erreur) {
   const minEmpreintes = Math.max(1, Math.min(100, Math.floor(TICKS / (EMPREINTE_GROUPES * 5) / 2)));
   const L = [];
   if (PROD) {
-    L.push('MODE PRODUCTION : constantes de web/lockstep.js (ping 20 s, mort 45 s, attente 10 s, empreinte tous les 50 groupes), jeu à l\'horloge réelle.');
+    L.push('MODE PRODUCTION : constantes de web/lockstep.js (ping 5 s, mort 15 s, attente 3 s, empreinte tous les 50 groupes), jeu à l\'horloge réelle.');
   }
   const nbMoteurs = JOUEURS > 2 ? `${JOUEURS} moteurs` : 'deux moteurs';
   L.push(REEL ? `RAPPORT : test réseau avec le vrai relais (${nbMoteurs} wasm dans Node, WebSocket vers ${RELAIS_URL})` : `RAPPORT : test réseau sans port (${nbMoteurs} wasm dans Node, relais en mémoire)`);

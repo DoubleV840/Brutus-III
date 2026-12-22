@@ -57,9 +57,9 @@
     groupe: 5, // ticks par TOUR
     delai: 2, // groupes de délai d'entrée (80 à 160 ms de jeu à vitesse normale)
     empreinteGroupes: 50, // une empreinte tous les 250 ticks
-    pingMs: 20000,
-    morteMs: 45000,
-    attenteMs: 10000,
+    pingMs: 5000, // chantier 2 : ping du relais toutes les 5 s (servi sans réveiller le salon)…
+    morteMs: 15000, // … connexion jugée morte après 15 s sans aucun message (au lieu de 45 s)
+    attenteMs: 3000, // « En attente de … » affiché après 3 s sans progrès (au lieu de 10 s)
     essaisMs: [1000, 2000, 4000, 8000],
     rattrapageGroupes: 40,
     maxGroupesParPompe: 200,
@@ -683,10 +683,21 @@
       return noms;
     }
 
+    // Pseudo du joueur (M12), sinon « Joueur N ».
+    function nomAffiche(j) {
+      for (var i = 0; i < s.salon.length; i++) {
+        if (s.salon[i].joueur === j && s.salon[i].pseudo) {
+          return s.salon[i].pseudo;
+        }
+      }
+      return nomJoueur(j);
+    }
+
     function etat() {
       var t = horloge.maintenant();
       var att = attente(t);
       var texte = "";
+      var attenteCourte = "";
       var phase;
       if (s.erreur) {
         phase = "erreur";
@@ -731,10 +742,14 @@
       } else if (att.length) {
         phase = "attente";
         var n = [];
+        var coupe = false;
         for (var i = 0; i < att.length; i++) {
-          n.push(nomJoueur(att[i]));
+          n.push(nomAffiche(att[i]));
+          coupe = coupe || !placeConnectee(att[i]);
         }
-        texte = "en attente de " + n.join(", ") + "…";
+        var depuis = Math.max(0, Math.round((t - s.dernierProgres) / 1000));
+        texte = "En attente de " + n.join(", ") + " depuis " + depuis + " s" + (coupe ? " : reconnexion…" : "");
+        attenteCourte = ("En attente de " + n.join(", ")).slice(0, 42) + " (" + depuis + " s)";
       } else {
         phase = "jeu";
       }
@@ -757,7 +772,7 @@
         avis: t < s.avisJusqua ? s.avis : "",
         avisCourt: t < s.avisJusqua ? s.avisCourt : "",
         // Avertissement dans la ville : l'avis du moment (ordre refusé…) avant l'alerte, qui reste dans la fenêtre
-        avisVille: (t < s.avisJusqua && s.avisCourt) || s.alerteCourte,
+        avisVille: (t < s.avisJusqua && s.avisCourt) || s.alerteCourte || attenteCourte,
         chat: s.chat.slice(),
         latences: s.latences,
         delai: s.D,
@@ -2321,6 +2336,18 @@
     }
 
     // Tests : coupe la connexion sans prévenir le serveur (comme un réseau qui tombe) ou normalement.
+    // Chantier 2 : le réseau revient (événement « online ») ou l'onglet redevient visible : on retente tout de suite
+    // au lieu d'attendre l'essai suivant (jusqu'à 8 s plus tard).
+    function reconnecterMaintenant() {
+      if (!s.session || s.arret || s.conn) {
+        return false;
+      }
+      s.essai = 0;
+      s.prochainEssai = horloge.maintenant();
+      reconnecter(true);
+      return true;
+    }
+
     function couperConnexion() {
       var immediat = true;
       fermerConnexion();
@@ -2340,6 +2367,7 @@
       revenir: revenir,
       pret: pret,
       couperConnexion: couperConnexion,
+      reconnecterMaintenant: reconnecterMaintenant,
       envoyerChat: envoyerChat,
       signaler: signaler,
       signalerProbleme: signalerProbleme,
